@@ -83,6 +83,7 @@ TUI_COMMAND TuiKeyToCommand (CONST TUI_KEY *Key) {
     case 0x0D: return CMD_ENTER;
     case 0x08: return CMD_BACKSPACE;
     case 0x09: return CMD_TAB;
+    case 0x1B: return CMD_ESC;   /* 部分 USB/串口路径 ESC 以 Unicode 0x1B 到达（无 SCAN_ESC） */
     case 0:    return CMD_NONE;
     default:   return CMD_CHAR;
   }
@@ -103,6 +104,9 @@ TUI_COMMAND TuiKeyToCommand (CONST TUI_KEY *Key) {
   @retval 其它                  WaitForEvent/ReadKeyStroke 的设备错误。
 **/
 EFI_STATUS TuiWaitKey (TUI_KEY *Key) {
+  STATIC EFI_EVENT  mPollTimer = NULL;   /* 100ms 周期兜底轮询（OVMF USB 键盘
+                                            WaitForKey 可能不 signal，实机固件
+                                            亦有同类差异；定时器保证可唤醒） */
   EFI_STATUS    Status;
   UINTN         Index;
   EFI_INPUT_KEY EfiKey;
@@ -110,14 +114,32 @@ EFI_STATUS TuiWaitKey (TUI_KEY *Key) {
   if (Key == NULL) {
     return EFI_INVALID_PARAMETER;
   }
+  if (mPollTimer == NULL) {
+    if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &mPollTimer))) {
+      (VOID)gBS->SetTimer (mPollTimer, TimerPeriodic, 1000000);  /* 100ms */
+    }
+  }
   for (;;) {
-    Status = gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Index);
-    if (EFI_ERROR (Status)) {
-      return Status;
+    if (!EFI_ERROR (TuiPollKey (Key))) {
+      return EFI_SUCCESS;              /* 先清缓冲键（WaitForEvent 前置） */
+    }
+    if (mPollTimer != NULL) {
+      EFI_EVENT Evts[2];
+      Evts[0] = gST->ConIn->WaitForKey;
+      Evts[1] = mPollTimer;
+      Status = gBS->WaitForEvent (2, Evts, &Index);
+      if (EFI_ERROR (Status)) {
+        return Status;
+      }
+    } else {
+      Status = gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Index);
+      if (EFI_ERROR (Status)) {
+        return Status;
+      }
     }
     Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &EfiKey);
     if (Status == EFI_NOT_READY) {
-      continue;
+      continue;                        /* 定时器唤醒但无键 → 继续等 */
     }
     if (EFI_ERROR (Status)) {
       return Status;

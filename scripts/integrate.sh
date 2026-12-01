@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # S18 集成 harness：从 Build 产物组装 staging → 完整镜像 → 校验 → 双架构引导冒烟。
-# 用法: integrate.sh [--size GB] [--skip-x64]
+# 用法: integrate.sh [--size-mb MB] [--esp-mb MB] [--size GB] [--skip-x64]
+# 默认模板 384MiB（P1/P2 各 64MiB ESP + P3 256MiB）；P3 真实容量由刷盘脚本按 U 盘容量自适应扩展。
 # 应用 .efi 取自 Build/EasyEfiPkg/RELEASE_GCC/<ARCH>/.../OUTPUT/（真实应用合并后重建）。
 # 缺失的应用回退 stub（注明），保证 harness 随时可跑。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-SIZE_GB=8; SKIP_X64=0
+SIZE_MB=384; ESP_MB=64; SKIP_X64=0
 while [[ $# -gt 0 ]]; do case "$1" in
-  --size) SIZE_GB="$2"; shift 2;; --skip-x64) SKIP_X64=1; shift;;
+  --size-mb) SIZE_MB="$2"; shift 2;; --esp-mb) ESP_MB="$2"; shift 2;;
+  --size) SIZE_MB=$(( $2 * 1024 )); shift 2;;
+  --skip-x64) SKIP_X64=1; shift;;
   *) echo "unknown $1"; exit 2;; esac; done
 
+# 工具链目录：服务器原生构建 X64=CLANGDWARF（clang 交叉）、AA64=GCC（原生）
+tcdir() { [[ $1 == X64 ]] && echo RELEASE_CLANGDWARF || echo RELEASE_GCC; }
+
 efi() { # $1=arch $2=module-path-under-EasyEfiPkg $3=name -> echoes path or stub
-  local p="Build/EasyEfiPkg/RELEASE_GCC/$1/EasyEfiPkg/$2/$3/OUTPUT/$3.efi"
+  local p="Build/EasyEfiPkg/$(tcdir $1)/$1/EasyEfiPkg/$2/$3/OUTPUT/$3.efi"
   [[ -f "$p" ]] && echo "$p" || echo ""
 }
-shell_efi() { echo "Build/Shell/RELEASE_GCC/$1/ShellPkg/Application/Shell/Shell/OUTPUT/Shell.efi"; }
+shell_efi() { echo "Build/Shell/$(tcdir $1)/$1/ShellPkg/Application/Shell/Shell/OUTPUT/Shell.efi"; }
 
 for ARCH in X64 AARCH64; do
   case $ARCH in X64) P=staging/P1; BN=BOOTX64.EFI;; AARCH64) P=staging/P2; BN=BOOTAA64.EFI;; esac
@@ -45,7 +51,13 @@ mkdir -p staging/P3/scripts staging/P3/entries staging/P3/payloads staging/P3/do
 cp config/launcher.example.json staging/P3/launcher.json
 [[ -f staging/P3/scripts/fpt.nsh ]] || printf 'echo -off\necho [FPT-PLACEHOLDER] %%1 %%2\n' > staging/P3/scripts/fpt.nsh
 
-bash scripts/mkimage.sh --out easyefi-integrated.img --staging staging --size "$SIZE_GB"
+if [[ -n "${NO_DOCKER:-}" ]]; then
+  # 服务器原生模式：无 docker，直接 sudo 跑 inner（需 OUT/STAGING/SIZE_MB/ESP_MB 环境变量）
+  export OUT=easyefi-integrated.img STAGING=staging SIZE_MB ESP_MB
+  sudo -E bash scripts/mkimage-inner.sh
+else
+  bash scripts/mkimage.sh --out easyefi-integrated.img --staging staging --size-mb "$SIZE_MB" --esp-mb "$ESP_MB"
+fi
 bash scripts/verify-image.sh easyefi-integrated.img
 echo "=== AA64 boot ==="
 bash scripts/qemu-run.sh --arch aa64 --image easyefi-integrated.img --expect tests/expect/integrated-aa64.txt --timeout 150 || echo "AA64 boot: check log (real Launcher marker differs from stub)"

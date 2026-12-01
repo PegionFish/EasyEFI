@@ -34,7 +34,7 @@
 
 | # | 决策 | 理由 / 依据 |
 |---|---|---|
-| D1 | 三分区 GPT raw `.img`，尺寸参数化（默认 8 GiB，约束 ≥ 载荷总和 + 1.5 GiB） | 需求 R2/R3；4G 镜像装不下 >4GiB 载荷 [F06] |
+| D1 | 三分区 GPT raw `.img`，尺寸参数化（模板默认 384 MiB = 2×64 MiB ESP + 256 MiB P3；刷盘时 P3 扩到目标盘剩余容量） | 需求 R2/R3；镜像只做"最小可引导模板"，资料区容量跟随 U 盘 [F06] |
 | D2 | P1/P2 = FAT32 ESP；P3 = NTFS（Microsoft Basic Data GUID） | ESP 规范 + 固件 fallback 只保证 FAT；>4GiB + 现场写入 ⇒ 唯一现成读写驱动是 pbatard/ntfs-3g [F07][F12] |
 | D3 | **默认严格双 ESP 布局**（P1 只放 x64 fallback，P2 只放 AA64）；"双 fallback 同放 P1"兼容布局作为构建变体，实机验证后再考虑切换默认 | EDK2 枚举已核实支持逐 ESP 尝试 [F24]；兼容布局脚本依赖未实测语义，不做未验证的默认 |
 | D4 | ntfs-3g 驱动放 P1/P2（每架构一份）；**apps（文件管理器/编辑器）也放 P1/P2** | 驱动消除鸡生蛋；apps 放 FAT 保证降级时仍可用 [F09] |
@@ -60,9 +60,9 @@
 
 | 分区 | GPT 类型 | 文件系统 | 大小 | 内容 |
 |---|---|---|---|---|
-| P1 `BOOTX64` | ESP `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`（sgdisk `EF00`） | FAT32 | 512 MiB | 见 3.2 |
-| P2 `BOOTAA64` | ESP 同上 | FAT32 | 512 MiB | P1 的 AA64 镜像（同构路径，AA64 二进制） |
-| P3 `TOOLKIT` | **Microsoft Basic Data `EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`（sgdisk `0700`）** [F07] | NTFS | 剩余空间 | 见 3.2 |
+| P1 `BOOTX64` | ESP `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`（sgdisk `EF00`） | FAT32 | 64 MiB（`--esp-mb` 可调；实际内容 ~1.4 MiB，FAT32 需 ≥32 MiB） | 见 3.2 |
+| P2 `BOOTAA64` | ESP 同上 | FAT32 | 64 MiB | P1 的 AA64 镜像（同构路径，AA64 二进制） |
+| P3 `TOOLKIT` | **Microsoft Basic Data `EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`（sgdisk `0700`）** [F07] | NTFS | 模板 256 MiB；刷盘时扩到盘尾并按目标盘容量在线扩容 NTFS | 见 3.2 |
 
 镜像 1 MiB 对齐；P3 用 `mkfs.ntfs -f`（快速格式化）。
 

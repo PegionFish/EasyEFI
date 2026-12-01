@@ -27,6 +27,7 @@
 
 #include "Contract/EfiCompat.h"
 #include "Contract/FsOps.h"
+#include "Contract/LogOps.h"
 #include "EditorCore.h"
 
 /* 去掉 LoadOptions 首尾空白与引号 → 静态缓冲路径（UCS-2）。 */
@@ -116,6 +117,7 @@ UefiMain (
   FS_ENTRY                      Probe;
 
   Print (L"[S13] Editor start\n");
+  LOG ("EDIT", "Editor start");
 
   /* 1. 命令行参数 = 待打开文件全路径。
      Shell 提示符启动：LoadOptions 为整行命令（首 token 是镜像名），

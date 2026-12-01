@@ -21,13 +21,30 @@ cleanup() { [[ -n "${QPID:-}" ]] && kill "$QPID" 2>/dev/null || true; rm -rf "$W
 trap cleanup EXIT
 
 if [[ "$ARCH" == x64 ]]; then
-  cp "$FW/edk2-i386-vars.fd" "$WORK/vars.fd"
+  # 固件文件名：macOS Homebrew（edk2-*）vs Fedora edk2-ovmf（OVMF_*）
+  if [[ -f "$FW/edk2-x86_64-code.fd" ]]; then
+    CODE="$FW/edk2-x86_64-code.fd"; VARSRC="$FW/edk2-i386-vars.fd"
+  elif [[ -f "$FW/OVMF_CODE.fd" ]]; then
+    CODE="$FW/OVMF_CODE.fd"; VARSRC="$FW/OVMF_VARS.fd"
+  else
+    FW=/usr/share/edk2/ovmf   # Fedora edk2-ovmf
+    CODE="$FW/4M/OVMF_CODE_4M.fd"; VARSRC="$FW/4M/OVMF_VARS_4M.fd"
+    [[ -f "$CODE" ]] || { CODE="$FW/OVMF_CODE.fd"; VARSRC="$FW/OVMF_VARS.fd"; }
+  fi
+  cp "$VARSRC" "$WORK/vars.fd"
   set -- qemu-system-x86_64 -machine q35 -m 2G -accel tcg,thread=multi \
-    -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+    -drive if=pflash,format=raw,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,file="$WORK/vars.fd"
 else
-  set -- qemu-system-aarch64 -machine virt -cpu host -m 2G -accel hvf \
-    -bios "$FW/edk2-aarch64-code.fd"
+  # 固件：macOS Homebrew edk2-aarch64-code.fd vs Fedora edk2-aarch64 QEMU_EFI.fd
+  [[ -d "$FW" ]] || FW=/usr/share/edk2/aarch64   # Fedora edk2-aarch64
+  FWFILE="$FW/edk2-aarch64-code.fd"
+  [[ -f "$FWFILE" ]] || FWFILE="$FW/QEMU_EFI.fd"
+  # 加速器：Linux aarch64 宿主 KVM 优先，回退 TCG；macOS 用 hvf
+  if [[ -w /dev/kvm ]]; then ACCEL="kvm"; CPU="host"; else ACCEL="tcg"; CPU="cortex-a57"; fi
+  [[ -d /System/Library ]] && ACCEL="hvf"
+  set -- qemu-system-aarch64 -machine virt -cpu "$CPU" -m 2G -accel "$ACCEL" \
+    -bios "$FWFILE"
 fi
 set -- "$@" -drive id=stick,file="$IMG",format=raw,if=none \
   -device qemu-xhci -device usb-storage,drive=stick \

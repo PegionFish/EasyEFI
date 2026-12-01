@@ -18,6 +18,7 @@
 #include "Contract/TuiInput.h"
 #include "Contract/FsOps.h"
 #include "Contract/VolumeModel.h"
+#include "Contract/LogOps.h"
 #include "FmCore.h"
 
 typedef struct {
@@ -235,9 +236,11 @@ EFI_STATUS EFIAPI UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *Syst
   }
 
   Print (L"[S12] FileManager start\n");
+  LOG ("FM", "FM start (BootPartDp=%a)", G.BootPartDp != NULL ? "SET" : "NULL");
   Status = TuiInit ();
   if (EFI_ERROR (Status)) {
     Print (L"[S12] FAIL TuiInit=%r\n", Status);
+    LOG ("FM", "TuiInit FAILED rc=%r", Status);
     return Status;
   }
 

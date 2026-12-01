@@ -37,6 +37,7 @@
   ExecVolumeLib
   ExecImageLib
   VolumeModelLib
+  LogLib
 
 [Protocols]
   gEfiShellProtocolGuid

@@ -30,6 +30,7 @@
 #include "Contract/ConfigSchema.h"
 #include "Contract/JsonDom.h"
 #include "Contract/VolumeModel.h"
+#include "Contract/LogOps.h"
 #include "LauncherCore.h"
 
 typedef struct {
@@ -145,17 +146,22 @@ STATIC EFI_STATUS RefreshVolumes (GLUE_CTX *G) {
   G->Sess.P3FsName[0]   = 0;
   G->Sess.BootFsName[0] = 0;
   if (EFI_ERROR (VolEnumerate (&G->Vols, &G->VolCount))) {
+    LOG ("LAUNCH", "RefreshVolumes: VolEnumerate FAILED");
     return EFI_NOT_FOUND;
   }
+  LOG ("LAUNCH", "RefreshVolumes: vols=%lu", (UINT64)G->VolCount);
   /* P3 发现（任务书：VolFindP3；§5.2 同盘+分区3+.easyefi 标记+兜底） */
   if (!EFI_ERROR (VolFindP3 (G->BootDp, G->BootDpLen, &P3))) {
     G->Sess.P3Fs = P3;
+    LOG ("LAUNCH", "P3 found (VolFindP3 ok)");
     for (i = 0; i < G->VolCount; i++) {
       if (VolIsP3 (G->BootDp, G->BootDpLen, G->Vols[i].Dp, G->Vols[i].DpLen)) {
         MapName (G, G->Vols[i].Dp, G->Sess.P3FsName, 16);
         break;
       }
     }
+  } else {
+    LOG ("LAUNCH", "P3 NOT found - DEGRADED mode");
   }
   /* 启动 ESP：分区 DP 匹配（忽略 END 节点差异） */
   if (G->BootPartDp != NULL) {
@@ -166,6 +172,10 @@ STATIC EFI_STATUS RefreshVolumes (GLUE_CTX *G) {
         break;
       }
     }
+    LOG ("LAUNCH", "BootFs %a (match idx=%lu of %lu)",
+         G->Sess.BootFs != NULL ? "SET" : "NULL", (UINT64)i, (UINT64)G->VolCount);
+  } else {
+    LOG ("LAUNCH", "BootPartDp NULL - BootFs unresolved");
   }
   return EFI_SUCCESS;
 }
@@ -200,10 +210,12 @@ STATIC VOID ResolveAppPath (
     UnicodeSPrint (Path, sizeof (Path), L"EFI/Apps/%s%s.efi", Name, Suffix);
     if (!EFI_ERROR (Fs->Info (Fs, Path, &E))) {
       StrCpyS (Rel, RelChars, Path);
+      LOG ("LAUNCH", "Resolve hit layout 1");
       return;
     }
   }
   UnicodeSPrint (Rel, RelChars * sizeof (CHAR16), L"EFI/Apps/%s.efi", Name);
+  LOG ("LAUNCH", "Resolve no hit, fallback layout 1 (Fs=%a)", Fs != NULL ? "SET" : "NULL");
 }
 
 STATIC VOID ResolveAppPaths (GLUE_CTX *G) {
@@ -217,6 +229,8 @@ STATIC VOID ResolveAppPaths (GLUE_CTX *G) {
 #endif
   ResolveAppPath (G->Sess.BootFs, G->FmRel, 64, L"FileManager", Suffix);
   ResolveAppPath (G->Sess.BootFs, G->EdRel, 64, L"Editor", Suffix);
+  LOG ("LAUNCH", "AppPaths resolved (arch suffix=%a)",
+       Suffix != NULL && Suffix[0] != 0 ? "set" : "none");
 }
 
 /* ---- launcher.json 加载 ---- */
@@ -574,9 +588,19 @@ EFI_STATUS EFIAPI UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *Syst
   }
 
   ReadSbStatus (G);
+  /* 日志先行：拿到 BootDp 后立即初始化（后续所有埋点可用） */
+  {
+    EFI_STATUS Ls = LogInit (G->BootDp, G->BootDpLen);
+    LOG ("LAUNCH", "Launcher start (LogInit rc=%r, BootDp=%a, arch=%a)", Ls,
+         G->BootDp != NULL ? "SET" : "NULL",
+         G->Arch == ARCH_AARCH64_BIT ? "AA64" : "X64");
+  }
   RefreshVolumes (G);
   ResolveAppPaths (G);
   LoadConfig (G);                   /* 失败 → Sess.Banner + Cfg=NULL（内置菜单） */
+  LOG ("LAUNCH", "Config %a, entries=%lu",
+       G->Cfg != NULL ? "loaded" : "BUILTIN",
+       G->Cfg != NULL ? (UINT64)G->Cfg->Count : 0);
 
   if (EFI_ERROR (TuiInit ())) {
     Print (L"[Launcher] TuiInit failed - cannot render menu\n");

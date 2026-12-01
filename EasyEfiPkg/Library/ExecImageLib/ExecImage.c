@@ -33,6 +33,7 @@
 #include "Contract/ExecOps.h"
 #include "Contract/FsOps.h"
 #include "Contract/VolumeModel.h"
+#include "Contract/LogOps.h"
 #include "ExecImageSeam.h"
 
 /* ---------------- 字符串助手 ---------------- */
@@ -191,21 +192,27 @@ ExecEfi (
     *ImageReturn = EFI_SUCCESS;
   }
   if (Fs == NULL || Fs->Info == NULL || FullPath == NULL || FullPath[0] == 0) {
+    LOG ("EXEC", "ExecEfi arg fail fs=%p info=%p path=%a",
+         Fs, Fs != NULL ? (VOID *)Fs->Info : NULL,
+         FullPath != NULL ? "set" : "null");
     return EFI_INVALID_PARAMETER;
   }
 
   /* 1. 指定卷上存在性检查（目录拒绝）；Info 查询统一根相对形式 */
   Status = Fs->Info (Fs, RootRel (FullPath), &Entry);
   if (EFI_ERROR (Status)) {
+    LOG ("EXEC", "ExecEfi step1 Info fail rc=%r", Status);
     return Status;
   }
   if (Entry.IsDir) {
+    LOG ("EXEC", "ExecEfi step1 target is a dir");
     return EFI_INVALID_PARAMETER;
   }
 
   /* 2. 卷设备路径解析：VOLUME_INFO 是契约内唯一 Fs↔Dp 关联面 */
   Status = VolEnumerate (&Vols, &N);
   if (EFI_ERROR (Status)) {
+    LOG ("EXEC", "ExecEfi step2 VolEnumerate fail rc=%r", Status);
     return Status;
   }
   HitIdx = N;
@@ -215,6 +222,7 @@ ExecEfi (
       break;
     }
   }
+  LOG ("EXEC", "ExecEfi step2 vols=%lu ptr-match-idx=%lu", (UINT64)N, (UINT64)HitIdx);
   if (HitIdx == N) {
     /* 兜底：Fs 实例跨调用不稳定时，取全系统唯一含该文件的卷；多命中 fail-closed */
     Hit = 0;
@@ -225,8 +233,10 @@ ExecEfi (
         HitIdx = i;
       }
     }
+    LOG ("EXEC", "ExecEfi step2 fallback hits=%lu", (UINT64)Hit);
     if (Hit != 1) {
       VolFree (Vols, N);
+      LOG ("EXEC", "ExecEfi NOT_FOUND: ptr mismatch, fallback hits=%lu (dual-ESP identical?)", (UINT64)Hit);
       return EFI_NOT_FOUND;
     }
   }
@@ -256,6 +266,7 @@ ExecEfi (
   OptSize = (LoadOptions != NULL) ? StrBytes (LoadOptions) : 0;
   Status = gExecSeam->LoadImage (FullDp, FullLen, LoadOptions, OptSize, &Image);
   MemFree (FullDp);
+  LOG ("EXEC", "ExecEfi step4 LoadImage rc=%r opts=%lu", Status, (UINT64)OptSize);
   if (EFI_ERROR (Status)) {
     if (ImageReturn != NULL) {
       *ImageReturn = Status;
@@ -269,6 +280,7 @@ ExecEfi (
   Child = EFI_SUCCESS;
   Status = gExecSeam->StartImage (Image, &Child);
   (VOID)gExecSeam->ConsoleRestore ();
+  LOG ("EXEC", "ExecEfi step5 StartImage rc=%r child=%r", Status, Child);
 
   if (ImageReturn != NULL) {
     *ImageReturn = Child;
@@ -343,17 +355,20 @@ ExecNsh (
   Status = gExecSeam->BootVolumeDp (&VolDp, &VolLen);
   if (EFI_ERROR (Status)) {
     MemFree (Opts);
+    LOG ("EXEC", "ExecNsh BootVolumeDp fail rc=%r", Status);
     return Status;
   }
   Status = BuildFileDp (VolDp, VolLen, ShellFullPath, &ShellDp, &ShellLen);
   MemFree (VolDp);
   if (EFI_ERROR (Status)) {
     MemFree (Opts);
+    LOG ("EXEC", "ExecNsh BuildFileDp fail rc=%r", Status);
     return Status;
   }
 
   Status = gExecSeam->LoadImage (ShellDp, ShellLen, Opts, Total * sizeof (CHAR16), &Image);
   MemFree (ShellDp);
+  LOG ("EXEC", "ExecNsh LoadImage rc=%r", Status);
   if (EFI_ERROR (Status)) {
     MemFree (Opts);
     return Status;
@@ -364,6 +379,7 @@ ExecNsh (
   Child = EFI_SUCCESS;
   Status = gExecSeam->StartImage (Image, &Child);
   (VOID)gExecSeam->ConsoleRestore ();
+  LOG ("EXEC", "ExecNsh StartImage rc=%r child=%r", Status, Child);
 
   /* 子镜像同步执行完毕，LoadOptions 已被消费（Shell 启动时自行拷贝） */
   MemFree (Opts);

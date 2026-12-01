@@ -31,6 +31,7 @@
   TuiInputLib
   ExecVolumeLib
   ExecImageLib
+  LogLib
 
 [Protocols]
   gEfiShellProtocolGuid

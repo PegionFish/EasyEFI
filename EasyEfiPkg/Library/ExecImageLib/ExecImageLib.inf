@@ -25,6 +25,7 @@
   EfiCompatLib
   VolumeModelLib
   ExecVolumeLib
+  LogLib
 
 [Protocols]
   gEfiLoadedImageProtocolGuid

@@ -8,8 +8,8 @@ DEV="${1:-}"
 [ "$DEV" = "/dev/disk5" ] || { echo "usage: $0 /dev/disk5"; exit 2; }
 RAWDEV="/dev/rdisk5"
 IMG="/Users/bob/EasyEFI/easyefi-integrated.img"
-IMG_BYTES=4294967296
-IMG_SHA=2aed1d10f69d3e5341709e6f8ff287e45c3f8c7939f3b0c01c293d5f9b416b31
+IMG_BYTES=""          # 实际大小由 stat 读取（模板尺寸可变）
+IMG_SHA="${IMG_SHA:-}" # 可选：期望镜像 SHA-256，非空时强校验
 LOG="/Users/bob/EasyEFI/.flash-usb.log"
 
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }
@@ -25,24 +25,30 @@ printf '%s\n' "$info" | grep -qE 'Whole:.*Yes'          || die "target identity:
 printf '%s\n' "$info" | grep -qE 'Removable Media:.*Removable' || die "target identity: not removable"
 printf '%s\n' "$info" | grep -qE 'Device Location:.*External'  || die "target identity: not external"
 printf '%s\n' "$info" | grep -q 'USB' || die "target identity: not USB"
-bytes=$(printf '%s\n' "$info" | sed -n 's/.*Disk Size:.*(\([0-9][0-9]*\) Bytes).*/\1/p')
-[ -n "${bytes:-}" ] || die "cannot parse disk size"
-[ "$bytes" -ge "$IMG_BYTES" ] || die "target too small: $bytes bytes"
+disk_bytes=$(printf '%s\n' "$info" | sed -n 's/.*Disk Size:.*(\([0-9][0-9]*\) Bytes).*/\1/p')
+[ -n "${disk_bytes:-}" ] || die "cannot parse disk size"
 log "OK: target $(printf '%s\n' "$info" | sed -n 's/^ *Disk Size: *//p') external USB ($DEV)"
 
 [ -f "$IMG" ] || die "image missing: $IMG"
-sz=$(stat -f %z "$IMG"); [ "$sz" = "$IMG_BYTES" ] || die "image size mismatch: $sz"
-log "hashing image ($((IMG_BYTES/1073741824)) GiB)..."
-got=$(shasum -a 256 "$IMG" | awk '{print $1}') || die "sha256 failed"
-[ "$got" = "$IMG_SHA" ] || die "image sha256 mismatch: $got"
-log "OK: image sha256: $got"
+IMG_BYTES=$(stat -f %z "$IMG") || die "cannot stat image"
+[ "$IMG_BYTES" -gt 0 ] || die "image empty: $IMG"
+[ "$disk_bytes" -ge "$IMG_BYTES" ] || die "target too small: $disk_bytes bytes (image $IMG_BYTES)"
+log "image $((IMG_BYTES / 1048576)) MiB"
+if [ -n "$IMG_SHA" ]; then
+  log "hashing image ($((IMG_BYTES / 1048576)) MiB)..."
+  got=$(shasum -a 256 "$IMG" | awk '{print $1}') || die "sha256 failed"
+  [ "$got" = "$IMG_SHA" ] || die "image sha256 mismatch: $got"
+  log "OK: image sha256: $got"
+else
+  log "note: IMG_SHA not set, skip whole-image sha check"
+fi
 
 [ -c "$RAWDEV" ] || [ -b "$RAWDEV" ] || die "raw device $RAWDEV missing"
 
 log "unmounting $DEV"
 diskutil unmountDisk force "$DEV" >/dev/null 2>&1 || log "note: unmount reported failure (nothing mounted?)"
 
-log "writing $IMG -> $RAWDEV (4 GiB, a few minutes)"
+log "writing $IMG -> $RAWDEV ($((IMG_BYTES / 1048576)) MiB)"
 dd if="$IMG" of="$RAWDEV" bs=4m || die "dd failed"
 sync
 log "OK: dd complete"
@@ -57,31 +63,55 @@ log "OK: gdisk relocate done"
 diskutil unmountDisk force "$DEV" >/dev/null 2>&1 || true
 gt=$(gdisk -l "$RAWDEV" 2>&1) || die "gdisk -l failed"
 printf '%s\n' "$gt" | tee -a "$LOG" | sed -n '1,25p'
-printf '%s\n' "$gt" | grep -qE 'last usable sector is 61439966' || die "backup GPT not at disk end"
+want_last=$(( disk_bytes / 512 - 34 ))
+printf '%s\n' "$gt" | grep -qE "last usable sector is $want_last" || die "backup GPT not at disk end (want $want_last)"
 printf '%s\n' "$gt" | grep -q 'TOOLKIT'  || die "TOOLKIT partition missing"
 printf '%s\n' "$gt" | grep -q 'BOOTX64'  || die "BOOTX64 partition missing"
 printf '%s\n' "$gt" | grep -q 'BOOTAA64' || die "BOOTAA64 partition missing"
-log "OK: GPT verified (last usable 61439966; BOOTX64/BOOTAA64/TOOLKIT present)"
+log "OK: GPT verified (last usable $want_last; BOOTX64/BOOTAA64/TOOLKIT present)"
 
 # --- 分区级字节校验：dd 后各分区内容必须与镜像逐字节一致 ---
-# 跳过前 1 MiB（保护 MBR + 主 GPT），P1 起于 1 MiB、P2 起于 513 MiB、P3 起于 1025 MiB。
-part_sha() {  # $1=文件或裸设备  $2=skip(MiB)  $3=count(MiB)
-  dd if="$1" bs=1048576 skip="$2" count="$3" 2>/dev/null | shasum -a 256 | awk '{print $1}'
+# 分区布局从镜像 GPT 现读（od 解析 LBA2 的分区项），不依赖固定模板尺寸。
+img_part() {  # $1=镜像  $2=分区项索引(0-based) -> "first_sector last_sector"
+  local img="$1" idx="$2" base=$(( 1024 + idx * 128 )) first last
+  first=$(od -An -tu8 -j $(( base + 32 )) -N 8 "$img" 2>/dev/null | tr -d ' \n')
+  last=$(od -An -tu8 -j $(( base + 40 )) -N 8 "$img" 2>/dev/null | tr -d ' \n')
+  [ -n "$first" ] && [ -n "$last" ] || return 1
+  printf '%s %s\n' "$first" "$last"
+}
+part_sha_bytes() {  # $1=文件或裸设备  $2=字节偏移  $3=字节长度
+  dd if="$1" bs=512 skip=$(( $2 / 512 )) count=$(( $3 / 512 )) 2>/dev/null | shasum -a 256 | awk '{print $1}'
 }
 
-log "hashing image partitions (P1/P2/P3)..."
-IMG_P1=$(part_sha "$IMG" 1 512)     || die "hash image P1 failed"
-IMG_P2=$(part_sha "$IMG" 513 512)   || die "hash image P2 failed"
-IMG_P3=$(part_sha "$IMG" 1025 3072) || die "hash image P3 failed"
-log "OK: image partition sha256 P1=$IMG_P1 P2=$IMG_P2 P3=$IMG_P3"
+P_NAMES=(BOOTX64 BOOTAA64 TOOLKIT)
+P_OFF=(); P_LEN=()
+for i in 0 1 2; do
+  spec=$(img_part "$IMG" "$i") || die "parse image GPT partition $((i+1)) failed"
+  read -r fs_ fl_ <<< "$spec"
+  P_OFF[$i]=$(( fs_ * 512 )); P_LEN[$i]=$(( (fl_ - fs_ + 1) * 512 ))
+  log "image P$((i+1)) ${P_NAMES[$i]}: LBA $fs_..$fl_ (${P_LEN[$i]} bytes)"
+done
 
-for spec in 1:1:512:BOOTX64 2:513:512:BOOTAA64 3:1025:3072:TOOLKIT; do
-  IFS=: read -r n skip cnt name <<< "$spec"
-  case "$n" in 1) want="$IMG_P1" ;; 2) want="$IMG_P2" ;; 3) want="$IMG_P3" ;; esac
-  log "verifying partition $n ($name) against image..."
-  got=$(part_sha "$RAWDEV" "$skip" "$cnt") || die "hash device P$n failed"
-  [ "$got" = "$want" ] || die "partition $n ($name) MISMATCH: got $got want $want"
-  log "OK: partition $n ($name) matches image"
+# 注意：本脚本只把备份 GPT 迁到盘尾，不扩展 TOOLKIT 分区（macOS 本机没有 ntfsresize，
+# 无法在线扩容 NTFS）。资料区要"吃满 U 盘"时请用 Windows 刷盘脚本
+# .psacowork/flash-usb-win.ps1（扩展 P3 到盘尾 + Resize-Volume 在线扩容）。
+p3_bytes=${P_LEN[2]:-0}
+if [ "$p3_bytes" -gt 0 ] && [ $(( p3_bytes + 2097152 )) -lt "$disk_bytes" ]; then
+  log "NOTE: TOOLKIT stays at $((p3_bytes / 1048576)) MiB (template size); use the Windows flash script for full-disk data partition"
+fi
+
+log "hashing image partitions (${P_NAMES[*]})..."
+IMG_SHAS=()
+for i in 0 1 2; do
+  IMG_SHAS[$i]=$(part_sha_bytes "$IMG" "${P_OFF[$i]}" "${P_LEN[$i]}") || die "hash image P$((i+1)) failed"
+done
+log "OK: image partition sha256 ${IMG_SHAS[*]}"
+
+for i in 0 1 2; do
+  log "verifying partition $((i+1)) (${P_NAMES[$i]}) against image..."
+  got=$(part_sha_bytes "$RAWDEV" "${P_OFF[$i]}" "${P_LEN[$i]}") || die "hash device P$((i+1)) failed"
+  [ "$got" = "${IMG_SHAS[$i]}" ] || die "partition $((i+1)) (${P_NAMES[$i]}) MISMATCH: got $got want ${IMG_SHAS[$i]}"
+  log "OK: partition $((i+1)) (${P_NAMES[$i]}) matches image"
 done
 
 log "=== ALL DONE ==="

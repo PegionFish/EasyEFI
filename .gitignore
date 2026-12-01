@@ -23,7 +23,12 @@ staging/
 
 # 本地烧录/交接产物（不入库）
 .flash-usb.log*
+.flash-*.log*
 dist/
 .qwen/
 qwen-code-export*.html
 *.serial.log
+
+# 本地 agent 上下文与凭据工作区（公开仓库不入库）
+/AGENTS.md
+.psacowork/

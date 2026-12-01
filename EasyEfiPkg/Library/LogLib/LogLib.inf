@@ -1,0 +1,27 @@
+## LogLib — 实机诊断日志（S20；UEFI-only）
+## 依赖 gBS/gRT（UefiBootServicesTableLib/UefiRuntimeServicesTableLib）、
+## DevicePathLib（同盘优先匹配）、PrintLib（AsciiSPrint）。
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = LogLib
+  FILE_GUID      = 7C2E9A41-3B5D-4F68-9E12-A4D6C8B0F523
+  MODULE_TYPE    = UEFI_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = LogLib|UEFI_APPLICATION UEFI_DRIVER DXE_DRIVER
+
+[Sources]
+  LogLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EasyEfiPkg/EasyEfiPkg.dec
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  DevicePathLib
+  PrintLib
+  MemoryAllocationLib
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD

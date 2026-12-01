@@ -46,6 +46,7 @@
 !include EasyEfiPkg/Library/TuiWidgetLib/module.dsc.inc
 !include EasyEfiPkg/Library/ExecVolumeLib/module.dsc.inc
 !include EasyEfiPkg/Library/ExecImageLib/module.dsc.inc
+!include EasyEfiPkg/Library/LogLib/module.dsc.inc
 !include EasyEfiPkg/Application/Launcher/module.dsc.inc
 !include EasyEfiPkg/Application/FileManager/module.dsc.inc
 !include EasyEfiPkg/Application/Editor/module.dsc.inc
