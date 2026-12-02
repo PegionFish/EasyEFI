@@ -145,7 +145,7 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 | 页面 | 键 | 语义（动作位） | 说明 |
 |---|---|---|---|
 | 全部 | ↑ / ↓ | `GUI_KA_MOVE_UP` / `MOVE_DOWN` | 移动选中，跳过灰显行（`SkipDisabled`，`GuiView.h:453-459`） |
-| 全部 | PgUp / PgDn | `GUI_KA_PAGE_UP` / `PAGE_DOWN` | 整页翻；`GuiViewPageBy()` 把选中同步到本页首/末行（`GuiView.h:140-141`） |
+| 全部 | PgUp / PgDn | `GUI_KA_PAGE_UP` / `PAGE_DOWN` | 整页翻；契约写的是 `GuiViewPageBy()` 把选中同步到本页首/末行（`GuiView.h:140-141`），**口径未决**：实现是"选中跳一页 + 视口最小滚动"，见该文件文末补遗第 4 条与 D-23，别按字面实现 |
 | 全部 | Home / End | `GUI_KA_HOME` / `END` | 首/末行；契约另接受 Ctrl+↑ / Ctrl+↓（`GuiView.h:188-189`） |
 | 全部 | Enter | `GUI_KA_ACTIVATE` | 执行焦点对象，与"单击该行"同一条代码路径 |
 | 全部 | Esc | `GUI_KA_BACK` | 逐级退化：关模态框 → 返回上级 → 退出（`GuiView.h:191`） |
@@ -331,7 +331,7 @@ TUI 各页底部键位条原文（评审时和 GUI 键位条逐条对照，别�
 2. **焦点区一致性**：新页面/新区必须走 `GuiViewFocusInit()` 的 `Present` 位掩码（`GuiView.h:292`），LVGL group 里的对象与契约焦点区是 1:1 或 1:0（不双向各转一次，§6.3 对齐方式二选一）；模态框进出只允许走 `GuiViewFocusEnterModal()/ExitModal()`。
 3. **列表页三件套**：行首序号（`GuiViewRowNumber()`）、type-ahead 回显（`GuiViewTypeAheadEcho()`）、命中数（`Locate` 的 `Hits`）齐全才算"可打字直达"；宿主用例需覆盖：多位数字、`0`=第 10 项、越界钳末行、同前缀轮转、剥行号前缀、无命中不改选中、1200ms 超时静默。
 4. **指针回调必须按 indev 类型收口**：任何 `LV_EVENT_PRESSED/CLICKED/RELEASED` 处理开头判 `lv_indev_get_type() == LV_INDEV_TYPE_POINTER`（§6.3 坑 1），否则回车执行两遍；键盘路径的唯一入口是 `GuiViewKeyLookup()` 的结果。
-5. **三处同源不可破**：底部键位条、F1 帮助层、本节表格都由同一张契约表渲染（`GuiViewKeyBarBuild()` / `GuiViewKeyHelpBuild()`）。评审动作：在宿主用例里把三张表 dump 成文本（建议落 `tests/expect/`，与 `docs/gui-verification.md` 同一套比对机制）与 §6.2 逐行比对，漂移即改表或改文档，**不许改文案字符串**。
+5. **三处同源不可破**：底部键位条、F1 帮助层、本节表格都由同一张契约表渲染（`GuiViewKeyBarBuild()` / `GuiViewKeyHelpBuild()`）。评审动作：在宿主用例里把三张表 dump 成文本（建议落 `tests/expect/`，与 `docs/gui-verification.md` 同一套比对机制）与 §6.2 逐行比对，漂移即改表或改文档，**不许改文案字符串**。两个 Cap 事实已钉进 `GuiView.h` 文末补遗第 1/2 条，dump 时必须知道：KeyBar 装不下是**整条绑定丢弃**（返回 `EFI_BUFFER_TOO_SMALL`，Out 仍是完整前缀），HelpBuild 则会**留下半行**且不计入 `Lines`——所以帮助层 dump 要在给足 Cap 的缓冲里跑，否则这条同源检查会因为截断而假绿。
 6. **降级路径不许只有指针**：任何新增交互都要回答"没有鼠标时怎么走"（照 §6.6 表格补一行）；`Ctrl`/`Shift` 组合键必须同时给裸键退路（§6.3 坑 2）。
 7. **未验证项的口径**：本节的键位行为、焦点模型、type-ahead 算法、44px 命中区、降级文案**均未编译、未跑宿主单测、未上实机**；`GuiViewKeys*` 三张表与 `GuiViewTypeAhead*` 在 GuiCoreLib 流的盘上还找不到定义。写进度时只用"待实机验证"。
 

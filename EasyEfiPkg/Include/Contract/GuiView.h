@@ -695,4 +695,42 @@ VOID       GuiViewStatusBarRect (OUT GUI_RECT *Rect, UINTN ScreenWidth, UINTN Sc
 **/
 EFI_STATUS GuiViewDegradedText (CONST CHAR16 *Reason, OUT CHAR16 *Out, UINTN Cap);
 
+/* =======================================================================
+   S22 契约补遗（2026-12-03）—— 四条"实现早已如此、契约却没写"的口径
+
+   为什么堆在文末而不是各声明旁边：本文件的**行号**被 docs/ 里 83 行引用所依赖
+   （98 处提及，分布在 lvgl-gui-design.md 55 / architecture.md 15 /
+   guicore-host-test-triage.md 8 / gui-verification.md 5，最大被引行号 675；
+   代码注释里 0 处）。在声明之间插注释会让 188 行以后整体下移，把那批引用一次打废，
+   所以补遗追加在此处；将来要把哪条挪回对应声明，必须与引用号一起改。
+   引用本文件优先写**符号名**，行号只当便利。
+
+   1) GuiViewKeyBarBuild 的 Cap 语义（宿主回归①的根；实现见 GuiView.c:791-794、:806）：
+      长度按 已写入 + 键名 + (说明+1) + (已有内容 ? 3 : 0) + 1(NUL) 估算，装不下就把
+      **那一条绑定整条丢弃**，绝不写半句，因此 Out 永远是"若干条完整绑定"的前缀，
+      同时返回 EFI_BUFFER_TOO_SMALL；Tbl 为 NULL 时是 EFI_SUCCESS + 空条。
+      后果要认账：GUI_VIEW_STATUS_CHARS（256）小于某张表的正文长度时，最后一条提示
+      永远不显示，而 GuiViewMenuBuild 用 (VOID) 忽略该返回码（GuiView.c:1554-1556）
+      ⇒ 表现为静默。抬常量还是按 Cap 自适应省分隔符，要先量各表正文的字符数；
+      这条属用户可见，见 D-23 与 docs/guicore-host-test-triage.md ①。
+
+   2) GuiViewKeyHelpBuild 与上面**不对称**（GuiView.c:833-850）：帮助层是逐段拼接的，
+      装不下时 Out 里会留下半行（键名 + 制表符 + 说明的前半截），那一行不计入 Lines。
+      即"整条丢弃"只对 KeyBar 成立；帮助层要干净前缀，得由调用方给足 Cap。
+
+   3) GuiViewBreadcrumb 的前置条件（宿主回归④）：Path 必须已是 GuiViewPathNormalize
+      之后的形态。反斜杠转斜杠是 Normalize 的职责（GuiView.c:1694），
+      GuiViewPathCrumbs 只按斜杠切段（GuiView.c:1716-1739）。FM 的两条生产调用链都是
+      Normalize 再到这里（GuiView.c:2188 → :2196-2197、:2320-2321），全仓没有第二个
+      调用点。不给 Breadcrumb 加一次内部 Normalize 是有意的：它每帧被调，且这种分工
+      与 GuiViewPathSplitVolume 单独扛卷锚点是同一个写法。
+
+   4) GuiViewPageBy 的口径**未决**（宿主回归②）：上文那句"选中同步到本页首/末行"是
+      契约原文，实现却是"Selected += VisibleRows，再交给 GuiViewScrollTo 做最小滚动"
+      —— 选中若已落在新视口内，视口根本不动。契约/实现/用例三方互斥，且用例期望的
+      "底行对齐"与 GuiViewScrollTo 自己写的"上越界→贴顶"也打架（同一条已被通过的用例
+      钉着）。PgDn 手感是用户可见行为，拍板后要把契约、GuiView.c、用例**三处一起**改；
+      在此之前不要按"同步到本页首/末行"的字面去实现，也不要按用例的 6 去改实现。
+   ======================================================================= */
+
 #endif /* GUI_VIEW_H */

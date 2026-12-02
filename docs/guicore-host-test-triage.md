@@ -50,3 +50,24 @@ cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test   # 需要 gcc + ASan/U
 3. ⑤：打印出的 `Rows[].Sub` 原文。
 4. 全绿后：`docs/architecture.md` 的 D-23 行状态改成"宿主回归绿"，
    `docs/gui-verification.md` 才能把"核心逻辑有宿主锁"当成已成立的前提来引用。
+
+## 4. 同日进展（下一轮）：契约侧那一半已落地，代码与用例仍一行未动
+
+`EasyEfiPkg/Include/Contract/GuiView.h` 末尾新增"S22 契约补遗"四条，覆盖本文 ①④② 的契约缺口，
+外加一条读码时新发现的不对称：
+
+| 本文 | 补遗做了什么 | 还缺什么 |
+|---|---|---|
+| ① KeyBar 装不下 | 把"整条绑定丢弃 + 返回 `EFI_BUFFER_TOO_SMALL` + Out 仍是完整前缀"写成契约原文（实现一直是这个行为，缺的是文字） | `GUI_VIEW_STATUS_CHARS` 抬到多少要量正文长度才知道；`GuiViewMenuBuild` 继续 `(VOID)` 吞码是否可接受，是产品判断 |
+| ② PgDn | 就地标注"**口径未决**"，并明写"不要按契约字面实现，也不要按用例的 6 改实现" | 用户拍板；之后契约/`GuiView.c`/用例三处一起改 |
+| ④ Breadcrumb | 补前置条件"Path 必须已是 Normalize 之后的形态"，并说明不给它加内部 Normalize 的理由（每帧调用 + 与卷锚点同一个分工写法） | 用例改喂 `U16("/EFI/Apps")`，另加一条"`\` 由 Normalize 负责、Breadcrumb 不认"的断言 |
+| 附带发现 | 补遗第 2 条：`GuiViewKeyHelpBuild` 与 KeyBar **不对称**——它逐段拼接，装不下会留下半行，但不计入 `Lines`（`GuiView.c:833-850`） | §6.8 那类"dump 帮助层比对"的用例必须给足 Cap，否则同源检查会因截断假绿 |
+
+补遗写在**文末**而不是各声明旁边，是因为 `GuiView.h` 的行号被 `docs/` 里 83 行引用依赖
+（98 处提及，最大被引行号 675；代码注释 0 处）。插在 `:140` / `:302` / `:504` 旁边会让 188 行
+以后整体下移，一次打废那批引用。本轮改法已实测**前 696 行与 HEAD 逐字节相同**
+（`diff <(git show HEAD:$F | head -n 696) <(head -n 696 $F)` 空输出）⇒ 引用零漂移。
+
+校验口径：`tools/check-comments.sh EasyEfiPkg/Include/Contract/GuiView.h` 0 发现、首 3 字节无 BOM、
+`tools/check-secrets.sh` 全绿。**没有编译**——本机无 cc/gcc/make，改动虽只涉及注释文本，
+仍要在有工具链的机器上过一次 `make -f host.mk test` 才算闭环。
