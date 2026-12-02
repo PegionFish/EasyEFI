@@ -191,6 +191,42 @@ bash tools/check-secrets.sh --quiet        # 只打 FAIL/WARN 与它们的 文�
 以及"已经 push 出去的历史"（只看当前 tracked 集合）；用户名 `bob` 作为脚本默认 workdir 有功能耦合，
 也不在检测范围（见 D-22）。
 
+### 文档行号引用门（docs 里的 文件:行号 还指着东西吗）
+
+"记不住哪句是内网地址"和"记不住哪条行号还有效"是同一类问题，所以同样落成一条命令。
+背景见 `docs/architecture.md` D-24：本仓库文档大量用行号当地图，而 2026-12-03 一天内实撞两次——
+GuiMini README 的 DSC 行号量的是工作区、HEAD 里根本没有那些行；给契约头的三处声明**旁边**补注释
+会让 188 行以后整体下移，一次打废 docs 里 83 行 `GuiView.h` 引用（因此补遗改成文末追加）。
+
+```bash
+bash tools/check-citations.sh              # 扫 docs/*.md 的全部 文件:行号 引用
+bash tools/check-citations.sh --quiet      # 只打 FAIL/WARN
+bash tools/check-citations.sh --strict     # 把 WARN 当 FAIL（新文档要求零 WARN 时用）
+bash tools/check-citations.sh --self-test  # 造 fixture 证明分类器没静默失效，通过即 exit 2
+```
+
+退出码与 `tools/check-secrets.sh` 同口径：0 全绿 / 1 有 FAIL / 2 只有 WARN 或 `--self-test` 通过 / 3 环境缺 git。
+**判级对单行引用与范围引用刻意不同**：FAIL = 行号或范围末尾超出文件长度、或范围整段是空白；
+WARN = **单行**引用落在空行上（多半 off-by-one，脚本会在 ±3 行里给出第一个非空行的位置）；
+范围引用只要区间里有一行有内容就算 OK（作者常从段落上一行的空行起笔写区间，那不是错）；
+SKIP = 被引文件本机不存在（`third_party` 未 fetch、`AGENTS.md` 不入库、edk2 上游 .c）——**按设计不是错误**，
+那些引用只在有该文件的机器上才核得了。同名文件有多个候选时取**最好**的那个结果（OK > WARN > FAIL），
+解析顺序是"整段路径后缀 → basename（短路径优先）"。和 secrets 门一样，它**不回显被引文件的源码内容**（D-22 约束）。
+
+本机 2026-12-03 实跑：`--self-test` **7/7 条分类路径有效**（含"范围里有一行正文就不能判错"那条反向用例）；
+首扫 425 条唯一引用 / 482 处提及，报 **2 FAIL + 5 WARN**，逐条读到真身后改成：`DisplayGop.c`（73→121，
+门面头 `#include <Library/LvglLib.h>` 的真位置）、`GuiDemoCore.c`（1046→1043，`HelpOpen`）、
+`GuiView.c`（1256→1271，`GuiViewRowNumber`）、`GuiView.h`（326→328，`GUI_TYPEAHEAD_MAX_CHARS`）、
+`GuiLvgl.c`（435→438，`OnPanelPressed` 的指针过滤）、`boot/startup.nsh`（6-14→2-13，该文件只有 13 行）、
+顶层 DSC 改成**不带行号**引用（`[Components]` 是 leader 文件、随并行流增删，写区间必漂）。
+改完复跑：**420 PASS / 0 WARN / 0 FAIL / 5 个文件 SKIP**（exit 0），`--strict --quiet` 亦 exit 0。
+
+**它查不到的四类**（写文档时要自己兜）：① 裸 `:818` 这种"继承上一句文件名"的引用——正则只认
+`文件:行号`；② 行号指到了有内容的行、但**说的不是那件事**（只判越界与空行，不判语义）；
+③ 本文档这种"记录某条引用曾经过期"的写法本身就会被当成引用，所以旧号→新号要写成
+`文件名`（旧→新）而不是 `文件名:旧号`；④ docs/ 以外的行号引用（`HANDOFF.md`、各 README、代码注释）不在扫描范围。
+⇒ 它是"引用还指着东西吗"的**下界**，不是"引用说对了事吗"的证明；接线状态同 D-22：无 `.git/hooks`、无 CI，靠人主动跑。
+
 ### 待裁决（必须上机，且**串行**跑——edk2 build 不可并发）
 
 1. ~~**`-m` 到底要不要模块在 DSC `[Components]` 里。**~~ **已裁决（2026-12-03 服务器实证）：

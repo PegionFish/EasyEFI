@@ -168,7 +168,7 @@ lv_mem_monitor_core/lv_mem_test_core`（全集见 `AGENTS.md:88`，与 `LvglPort
 `LV_STDLIB_MALLOC=BUILTIN` 与 GOP Blt、我们的内存钩子都不匹配，而**编译照样"成功"**（`LvglLib.h:33-35`）。
 
 **R8 门面头必须是该编译单元第一条 LVGL include**（`Include/Library/LvglLib.h:32-35`）；顺序错 = LV_CONF_PATH 未定义
-= 静默用上游默认值。抽查：`LvglPort.c:33`、`DisplayGop.c:73`、`MemAlloc.c:24`、`LvglMath.c:77`、`InputMouse.c:52`、
+= 静默用上游默认值。抽查：`LvglPort.c:33`、`DisplayGop.c:121`、`MemAlloc.c:24`、`LvglMath.c:77`、`InputMouse.c:52`、
 `InputKeyboard.c:47`、`CjkFont.c:49`、`GuiLvgl.c:58` 均置于自身 include 前部，`GuiLvgl.c:624` 自述顺序合规。
 **逐条机器校验未做**（本机无编译器）。
 
@@ -255,7 +255,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 固件 → ESP 的 \EFI\BOOT\BOOTX64.EFI / BOOTAA64.EFI（integrate.sh:29 放的是 UEFI Shell 本体）
     → Shell 自动执行 \startup.nsh（或 \EFI\BOOT\startup.nsh，两处同源：integrate.sh:30）
         load %homefilesystem%\EFI\Drivers\ntfs.efi → map -r → 有 noautorun 则停在 Shell
-        （boot/startup.nsh:6-14，头注释把降级责任明确交给 Launcher）
+        （boot/startup.nsh:2-13，头注释把降级责任明确交给 Launcher）
     → EFI\Launcher\Launcher.efi                ← 当前唯一入口；GUI 不在链路上
         SetWatchdogTimer(0)（LauncherGlue.c:551）→ LoadedImage 取启动盘 DP（:567-589）→ LogInit（:593）
         → RefreshVolumes/ResolveAppPaths/LoadConfig（:597-601）→ TuiInit（:605）→ 事件循环（:643）
@@ -373,6 +373,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-21 | GuiDemo 的渲染层占了 `LV_` 前缀：7 个**本模块私有**宏用了 LVGL 的命名空间 | `Application/GuiDemo/GuiLvgl.c:85-91`（`LV_MAX_ROWS`/`LV_TEXT_CAP`/`LV_HELP_CAP`/`LV_NAME_CACHE`/`LV_SUB_CACHE`/`LV_LINE_BYTES`/`LV_NUM_CHARS`）；实测 `third_party/lvgl/src` 现在**没有**同名宏 ⇒ 当前无冲突，是抢注而非碰撞 | 维护（升级 LVGL 时同名宏会变成静默改值，`-Wmacro-redefined` 不一定开） | 6（改成 `GDLV_*` 是纯本地替换，风险极低） |
 | D-22 | 内网构建机地址（`用户@私有 IPv4`）曾写进 tracked 脚本/文档，仓库是**公开**的；本轮手工清干净，**现在有机器门禁**：`tools/check-secrets.sh` | 清理前 8 处 / 6 文件：`third_party/fonts/fetch.sh:105`、`third_party/lvgl/fetch.sh:72`、`scripts/qemu-gui-smoke.sh:14`、`docs/font-cjk-budget.md:235`、`docs/gui-verification.md:4/67/320`、`docs/lvgl-gui-design.md:372`（均为注释/help 文本，无功能耦合）。现在对 tracked 文件 grep 那台主机的 IPv4 字面量（含 `\.` 转义写法）无命中，`@{u}` 亦无命中 ⇒ **`origin/main` 从未含它**，这是防未来 push 泄漏而非补已泄漏。**本行刻意不复述那个地址**——上一版写了 grep 命令原文，等于把它又请回仓库。用户名 `bob` 仍在 20+ 个 tracked 文件里（`/home/bob/etest` 一类脚本默认 workdir、HANDOFF.md、旧 .log），那是有功能缺省的字符串，批量替换要动已入库脚本，本轮刻意不做 | 隐性（一次粘贴即公开泄漏；同目录另有 `.psacowork/tmp_askpass.cmd` 明文口令，靠 `.gitignore:33/34` 挡着） | 2（2026-12-03 已落机器门禁：`tools/check-secrets.sh`，用法/实测/局限见 `docs/build-recipe.md` 的"公开仓库卫生门"。**仍缺的是接线**——本仓库没有自建 `.git/hooks`，也没有 CI，所以它靠人在 push 前主动跑；`--self-test` 只能证明检测器没坏，证明不了有人跑过） |
 | D-23 | GuiCoreLib 的宿主回归还红着 5 条 ⇒ "核心视图逻辑有宿主锁"这个前提**目前不成立** | 逐条定责见 `docs/guicore-host-test-triage.md`（①键位条 Cap 语义没进契约、且装不下时**整条绑定被静默丢弃**；②`GuiView.h:140-141` 与实现、与测试三方对 PgDn 口径不一致；③④测试期望与 `GuiView.h:134` 的"上越界→贴顶"、与 `GuiViewPathNormalize` 的分隔符分工互相矛盾；⑤缺一次带打印的重跑）。跑法：`cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test`（需 cc + ASan/UBSan；本机 `gcc/cc/make` 全 MISSING，**本轮未跑过**）。同日**契约侧**已钉：`GuiView.h` 文末追加"S22 契约补遗"四条（① 的 Cap 语义、④ 的 Normalize 前置条件、② 标注"口径未决不要按字面实现"、以及读码新发现的 `GuiViewKeyHelpBuild` 半行不对称），纯注释且**前 696 行逐字节未动** ⇒ docs 里 83 行 `GuiView.h:行号` 引用零漂移（做法见 triage §4）；`GuiView.c` 与用例仍一行未动 | 阻断（M1/M2 的回归前提）+ 用户可见（键位条少一条提示、PgDn 手感） | 2 |
+| D-24 | `docs/` 大量用 `文件:行号` 当地图，**行号会漂、且没人记得哪条还有效**；同日已落机器门禁 `tools/check-citations.sh` | 2026-12-03 一天内实撞两次：GuiMini README 的 DSC 行号量的是工作区、HEAD 里没有那些行；给 `GuiView.h` 三处声明**旁边**补注释会让 188 行以后整体下移 = 一次打废 docs 里 83 行引用（所以补遗改成文末追加，见 D-23）。首跑 425 条唯一引用（482 处提及）报 **2 FAIL + 5 WARN**，逐条查到真身后归零：`DisplayGop.c`（73→121）、`GuiDemoCore.c`（1046→1043）、`GuiView.c`（1256→1271）、`GuiView.h`（326→328）、`GuiLvgl.c`（435→438）、`boot/startup.nsh`（6-14→2-13，该文件只有 13 行）、顶层 DSC 的"全文区间"改成**不带行号**（leader 文件，`[Components]` 随并行流增删，写区间必漂）。顺手翻出**一条事实错**：K-15 原写"CLICKED 一族只有不在 group 里的 `UpBtn`"，实际 UpBtn **在** kbd group（`GuiLvgl.c:828`），拦住"回车执行两遍"的是 `OnUpClicked` 自己那道指针过滤（`:493`）⇒ 已就地改写 | 维护（死地图比没有地图更贵：按死行号读码会读到空行或不相干的函数，再把结论写进下一份文档） | 5（门禁已落，口径与局限见 `docs/build-recipe.md` 的"文档行号引用门"；同 D-22 一样**没接 hook/CI**，且它只判越界与空行，判不了"行指对了、事说错了"——K-15 那条正是它查不出来的类型） |
 
 与 `docs/lvgl-gui-design.md:347`（风险登记）的关系：那张表记**技术/外部**风险（LVGL 告警面、BaseTools 相对路径、
 真机固件差异）；本表只记**结构性**风险（边界、契约、命名、重复实现、接线缺口）。
@@ -413,7 +414,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 本轮实读并据此下结论的文件（只读、未修改）：
 
-- 顶层与规则：`AGENTS.md:30-101`、`HANDOFF.md:30-47`、`.gitignore`、`EasyEfiPkg.dsc:1-69`、`EasyEfiPkg.dec:11-17`；
+- 顶层与规则：`AGENTS.md:30-101`、`HANDOFF.md:30-47`、`.gitignore`、`EasyEfiPkg.dsc`（全文 68 行，`[Components]` 随并行流增删而变，故意不写行号区间）、`EasyEfiPkg.dec:11-17`；
   契约 `EasyEfiPkg/Include/Contract/` 全部 19 个头 + `Include/Library/LvglLib.h`。
 - 构建声明：`Application/{Launcher,FileManager,Editor,GuiDemo}/*.inf` 与 `module.dsc.inc`、
   `Library/*/{*.inf,module.dsc.inc}`（18 个库目录全量）、`boot/ShellRunner/ShellRunner.inf`、

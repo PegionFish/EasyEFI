@@ -35,8 +35,9 @@ PASS=0; WARN=0; FAIL=0
 
 say()  { [ "$QUIET" = "1" ] && return 0; printf '%s\n' "$*"; }
 ok()   { PASS=$((PASS+1)); say "[PASS] $*"; }
-warn() { WARN=$((WARN+1)); say "[WARN] $*"; }
-bad()  { FAIL=$((FAIL+1)); say "[FAIL] $*"; }
+# WARN/FAIL **不受 --quiet 抑制**：--quiet 的语义是"只打要处理的东西"，不是"什么都不打"。
+warn() { WARN=$((WARN+1)); printf '[WARN] %s\n' "$*"; }
+bad()  { FAIL=$((FAIL+1)); printf '[FAIL] %s\n' "$*"; }
 
 # 正则一律用字符类拼，避免本脚本自己的文本命中自己（19[0-9]+. 不是字面地址）。
 RE_USERIP='[A-Za-z0-9_.+-]+@(19[0-9]|10|17[0-9])[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}'
