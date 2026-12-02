@@ -200,6 +200,8 @@ GuiMini README 的 DSC 行号量的是工作区、HEAD 里根本没有那些行�
 
 ```bash
 bash tools/check-citations.sh              # 扫 docs/*.md 的全部 文件:行号 引用
+bash tools/check-citations.sh --all-md     # 再扫仓库自己写的 markdown（模块 README / HANDOFF.md；排除 third_party、Build/）
+bash tools/check-citations.sh <路径>…      # 只扫指定文件或目录（覆盖默认的 docs）
 bash tools/check-citations.sh --quiet      # 只打 FAIL/WARN
 bash tools/check-citations.sh --strict     # 把 WARN 当 FAIL（新文档要求零 WARN 时用）
 bash tools/check-citations.sh --self-test  # 造 fixture 证明分类器没静默失效，通过即 exit 2
@@ -222,10 +224,31 @@ SKIP = 被引文件本机不存在（`third_party` 未 fetch、`AGENTS.md` 不�
 改完复跑：**420 PASS / 0 WARN / 0 FAIL / 5 个文件 SKIP**（exit 0），`--strict --quiet` 亦 exit 0。
 
 **它查不到的四类**（写文档时要自己兜）：① 裸 `:818` 这种"继承上一句文件名"的引用——正则只认
-`文件:行号`；② 行号指到了有内容的行、但**说的不是那件事**（只判越界与空行，不判语义）；
-③ 本文档这种"记录某条引用曾经过期"的写法本身就会被当成引用，所以旧号→新号要写成
-`文件名`（旧→新）而不是 `文件名:旧号`；④ docs/ 以外的行号引用（`HANDOFF.md`、各 README、代码注释）不在扫描范围。
+`文件:行号`；② 行号指到了有内容的行、但**说的不是那件事**（只判越界与空行，不判语义）——这条不是
+假想：同步 PCD 说法时实测两份文档把 `GUI_TYPEAHEAD_TIMEOUT_MS` 指到 `GuiView.h` 的 303 与 312 行，
+两行都各有内容、都不是那个宏（真身在 329），门一路绿灯，是读码读出来的；②′ 这条同日又被放大成一次
+系统性体检——用"整行只有一个反引号标识符 ⇒ 那个标识符应出现在被引行 ±3 内"的口径过一遍 `docs/`：首轮
+61 条可判引用里 43 条不合格，逐条读到真身后行内改正，**改完复跑又挑出第二批、第三批**（`GuiView.h:179-209`
+→`183-216`、`Sub` 408→434、`Present` 292→311、`GuiViewRowNumber` 351-355→379-381、`GUI_FONT_ASCII_ONLY`
+622-627→644-652、`architecture.md` 把 tick 同源口径指到 `gui-verification.md:506`（真身 **516**）等），最终
+4 份文档共 55 行（`lvgl-gui-design.md` 43、`gui-verification.md` 7、`architecture.md` 4、`font-cjk-budget.md` 1；
+全是**行内替换**，总行数 454/593/430/283 一字未动）。收尾复跑剩下的告警抽读后全是"一行两个引用被脚本
+交叉配对"的噪声（例：`lvgl-gui-design.md:303` 的 `Sub`↔`:434` 与 `EFI_ACCESS_DENIED`↔`:476-477` 都是对的，
+只是脚本按第一个标识符配第一个行号）⇒ **它是筛子不是门**：能把人引到可疑行，判真伪仍要读真身，而且
+**一轮扫不干净**。根因是 `GuiView.h` 在契约演进中往 type-ahead/键位表注释里插过行，于是"枚举成员"这一类
+引用整体下移了几个到二十几个不等：+3、+4、+7、+25 在同一段里同时出现，**没有一个固定偏移可套**，只能逐条读。③ 本文档这种"记录某条引用
+曾经过期"的写法本身就会被当成引用，所以旧号→新号要写成 `文件名`（旧→新）而不是 `文件名:旧号`；
+④ 默认只扫 `docs/`——模块 README 与 `HANDOFF.md` 要显式加 `--all-md`（同日首跑 35 条引用
+**33 PASS / 0 FAIL / 2 SKIP**，SKIP 的是 `MdePkg.dec` 与 `Build/…/AutoGen.c`，本机不入库），而
+**代码注释里的行号引用任何模式都不扫**（实测 `GuiView.h`/`GuiView.c` 注释里 0 处，所以暂时够用）。
 ⇒ 它是"引用还指着东西吗"的**下界**，不是"引用说对了事吗"的证明；接线状态同 D-22：无 `.git/hooks`、无 CI，靠人主动跑。
+
+**文档里的数字也要有出处**：`tools/keybar-length.pl` 不是门禁，是配套工具——`docs/guicore-host-test-triage.md`
+§5 那句"`GuiViewKeysList` 全上屏要 268 个字符、`Ctrl+Q` 那条被挤掉"就是它算的： perl 照抄
+`GuiViewKeyBarBuild` 的四条判据（区过滤 / 成对去重 / 截括号 / `Need` 递推）重新解析 `GuiView.c`，
+表一改数就跟着改，`perl tools/keybar-length.pl` 可复算。它的失效方式写在脚本头注释里（表换写法会
+`die` 而不是给一个悄悄算错的数）。之所以要有这么个东西：本机没有 cc/make，而 ① 号红的修法（容量抬到
+多少）在没有编译器时只能靠静态模拟给量级，靠拍脑袋写进文档就又是一条查不出来的假引用。
 
 ### 待裁决（必须上机，且**串行**跑——edk2 build 不可并发）
 

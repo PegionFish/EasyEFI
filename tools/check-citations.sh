@@ -9,11 +9,13 @@
 #
 # 用法：
 #   bash tools/check-citations.sh              # 扫 docs/*.md 的全部 文件:行号 引用
+#   bash tools/check-citations.sh --all-md     # 再加上仓库自己的模块 README / HANDOFF（不含 third_party、Build/）
+#   bash tools/check-citations.sh <路径>…      # 只扫指定文件或目录（覆盖默认的 docs，可与 --all-md 并用）
 #   bash tools/check-citations.sh --quiet      # 只打 FAIL/WARN
 #   bash tools/check-citations.sh --strict     # 把 WARN 当 FAIL（新文档要求零 WARN 时用）
 #   bash tools/check-citations.sh --self-test  # 造 fixture 证明分类器没静默失效；通过即 exit 2
 #
-# 退出码：0 全绿 / 1 有 FAIL / 2 只有 WARN 或 --self-test 通过 / 3 环境缺 git
+# 退出码：0 全绿 / 1 有 FAIL / 2 只有 WARN 或 --self-test 通过 / 3 环境缺 git 或参数不认识
 #
 # 判级（单行引用与范围引用口径不同，这是刻意的）：
 #   FAIL  行号超出文件长度；范围末尾越界；或范围整段是空白
@@ -24,14 +26,17 @@
 set -u -o pipefail
 
 PROG="check-citations.sh"
-QUIET=0; STRICT=0; SELFTEST=0
+QUIET=0; STRICT=0; SELFTEST=0; ALLMD=0; SCAN_ARG=""
 for a in "$@"; do
   case "$a" in
     --quiet) QUIET=1 ;;
     --strict) STRICT=1 ;;
     --self-test) SELFTEST=1 ;;
-    -h|--help) sed -n "2,23p" "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) echo "$PROG: 未知参数 $a" >&2; exit 3 ;;
+    --all-md) ALLMD=1 ;;
+    -h|--help) sed -n "2,25p" "${BASH_SOURCE[0]}"; exit 0 ;;
+    -*) echo "$PROG: 未知参数 $a" >&2; exit 3 ;;
+    # 位置参数 = 扫描根（不含空格；含空格请用 --all-md 或改在这里加引号处理）。
+    *) SCAN_ARG="$SCAN_ARG $a" ;;
   esac
 done
 
@@ -107,13 +112,27 @@ find EasyEfiPkg third_party tools scripts docs boot tests -type f \
 sort -u "$IDX/all.txt" -o "$IDX/all.txt"
 say "  索引 $(wc -l < "$IDX/all.txt") 个文件"
 
-say ""; say "== 2. 抽取 docs/*.md 里的 文件:行号 引用"
+say ""; say "== 2. 抽取扫描范围内的 文件:行号 引用"
 # 路径段允许斜杠：否则 `GuiDemo/README.md:37`、`LvglPortLib/module.dsc.inc:2-7` 会被截成
 # 最后一个文件名，解析到同名的另一个文件，报出**假死引用**（第一版就在这两处错了 6 条）。
 REF_RE='[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.(c|h|S|inf|dsc|dec|inc|nsh|sh|py|md|json|txt):[0-9]+(-[0-9]+)?'
-grep -rhoE "$REF_RE" docs 2>/dev/null > "$IDX/raw.txt"
-grep -rhoE "$REF_RE" docs 2>/dev/null | sort -u > "$IDX/refs.txt"
-say "  唯一引用 $(wc -l < "$IDX/refs.txt") 条（总提及 $(wc -l < "$IDX/raw.txt") 处）"
+# 扫描根：默认只有 docs/。位置参数覆盖它；--all-md 在其后追加"仓库自己写的 markdown"——
+# third_party/ 与 Build/ 下的 .md 刻意排除（上游文档的行号不归我们维护，生成物更是每次构建都重写）。
+: > "$IDX/scan.txt"
+if [ -n "$SCAN_ARG" ]; then printf '%s\n' $SCAN_ARG >> "$IDX/scan.txt"
+else printf 'docs\n' >> "$IDX/scan.txt"; fi
+if [ "$ALLMD" = "1" ]; then
+  { git ls-files -- '*.md'; git ls-files --others --exclude-standard -- '*.md'; } \
+      | grep -v -e '^docs/' -e '^third_party/' -e '^Build/' >> "$IDX/scan.txt"
+fi
+sort -u "$IDX/scan.txt" -o "$IDX/scan.txt"
+: > "$IDX/raw.txt"
+while IFS= read -r root; do
+  [ -e "$root" ] || { bad "扫描根不存在：$root"; continue; }
+  grep -rhoE "$REF_RE" "$root" 2>/dev/null >> "$IDX/raw.txt"
+done < "$IDX/scan.txt"
+sort -u "$IDX/raw.txt" -o "$IDX/refs.txt"
+say "  扫描根 $(wc -l < "$IDX/scan.txt") 个；唯一引用 $(wc -l < "$IDX/refs.txt") 条（总提及 $(wc -l < "$IDX/raw.txt") 处）"
 
 say ""; say "== 3. 逐条判定"
 missing_list="$IDX/missing.txt"; : > "$missing_list"
@@ -174,5 +193,5 @@ fi
 say ""; say "== 汇总: $PASS PASS / $WARN WARN / $FAIL FAIL / $SKIP 个文件 SKIP"
 if [ "$FAIL" != "0" ]; then say "结论：有死引用（行号超出文件长度），按上面逐条改引用或改文档"; exit 1; fi
 if [ "$WARN" != "0" ]; then say "结论：无死引用；WARN 是落在空行上的 off-by-one，值得顺手修"; exit 2; fi
-say "结论：docs 里的行号引用全部落在有内容的行上"
+say "结论：扫描范围内的行号引用全部落在有内容的行上"
 exit 0
