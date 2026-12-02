@@ -1,0 +1,12 @@
+# 上游源码由 fetch.sh 按锁定 tag/commit 拉取（tarball SHA256 校验），不入库
+src/
+# 镜像根的几个上游文件：src/ 里的 "../../lvgl.h" 相对引用要求它们与 src/ 同级，
+# 同样是 fetch.sh 产物（见 docs/pins/S22-lvgl.md），不入库
+/lvgl.h
+/lv_version.h
+/lv_conf_template.h
+/LICENCE.txt
+# 离线副本（Windows 侧下载后上传到服务器时可能落在这里）
+*.tar.gz
+# 生成产物由 scripts/gen-lvgl-sources.py 重写，不缓存中间文件
+*.tmp
