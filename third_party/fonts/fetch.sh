@@ -102,7 +102,7 @@ else
     cat >&2 <<EOF
 download failed (no egress?). offline path:
   1) Windows side:  bash third_party/fonts/fetch.sh --proxy socks5h://127.0.0.1:10808
-  2) copy it in:    scp $PIN_NAME <user>@<build-host>:~/
+  2) copy it in:    scp $PIN_NAME <user>@<build-host>:~/   # 内网构建机，地址见本地 AGENTS.md（不入库）
   3) there:         bash third_party/fonts/fetch.sh --from-file ~/$PIN_NAME
   （服务器侧其实不需要 .otf：烘焙在有 node 的机器上做，产物 .c 才入库）
 EOF

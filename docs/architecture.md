@@ -357,12 +357,12 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-5 | GUI 阈值未走 PCD，DEC 无 GUI token | `EasyEfiPkg.dec:11-15`（仅 4 个 TUI 时代 token）、`GuiView.h:312`、`LvglFont.h:48-59`、`LvglPortLib.inf` 注释 | 隐性 | 5 |
 | D-6 | 中文可显示性目前只由 LVGL 自带的 `lv_font_simsun_16_cjk` 撑着：`LvglFontCjkLib` **零消费者**（两个应用的 INF 里只有注释，接线是刻意留的两行开关） | `Application/GuiDemo/GuiDemo.inf:46-49`（`# LvglFontCjkLib` + `-DGUI_DEMO_WITH_CJK_FONT`）、`Application/GuiMini/GuiMini.inf:6-10`（依赖策略：Mini 刻意不链，好让四层基座能单独定论）、`EasyEfiPkg.dsc:67` 只有映射 | 阻断（链路空转），但属**已知且刻意的解耦**，不是漏接——打开只需两行 | 2 |
 | D-7 | `EASYEFI_RAN` 只由 Launcher/Editor 置位 | `LauncherGlue.c:608/636/672`、`EditorGlue.c:204`；FM/GuiDemo 无 | 隐性（兼容布局架构探测误判） | 4 |
-| D-8 | 烘焙字体产物名与探测名不匹配：脚本产 `generated/baked-fonts.inc` + `lv_font_cjk_<size>.c`，代码探测 `LvglFontCjkBaked.h` | `tools/font/gen-cjk-font.sh:6,282,356-371` vs `CjkFont.c:133/137`（`BakedFonts.h:5` 站脚本一边）；`generated/` 目录当前不存在 | 阻断（① 层即使跑脚本仍编译为空） | 2 |
+| D-8 | ~~烘焙字体产物名与探测名不匹配~~ **已修（`6b9ac09` 一并核对，本行只留事实）**：脚本现在同时产 `generated/lv_font_cjk_<px>.c`、`generated/baked-fonts.inc` **和** `generated/LvglFontCjkBaked.h` 聚合头，`CjkFont.c:133-140` 双路径 `__has_include` 命中它；缺产物时 `gCjkBakedFonts[]` 退化成 `{0,NULL,0,0}` 空表哨兵，① 层在编译期整层消失 | `tools/font/gen-cjk-font.sh:5-7`（产物三件）+ 同文件 `--check-only` 校验（`:526-529` 四处一致性）、`CjkFont.c:133-140`；`generated/` 目录当前仍不存在 | 已不构成名字错配，只剩"这台机器没烘焙"（需 node + `lv_font_conv`） | 2（待有 node 的机器跑一次） |
 | D-9 | 第二套卷发现实现（LogLib 自带 SFS 枚举） | `Contract/LogOps.h:14-15`、`LogLib.c:56-70` | 维护（**有意为之**，不建议合并，只需登记例外） | 8 |
 | D-10 | 列表/直跳语义双实现（TuiWidget vs GuiView），一致性靠注释 | `TuiWidget.h:29-32` vs `GuiView.h:151-153/361-364` | 维护 | 6 |
 | D-11 | GUI 契约传递性依赖 TUI 契约（`GuiView.h→EditorModel.h→TuiScreen.h→TuiTheme.h`） | `GuiView.h:43`、`EditorModel.h:10` | 维护（当前只用类型；一旦 GUI 想换属性体系就卡住） | 7 |
 | D-12 | 规则未登记的受控例外：纯逻辑库 include `<Library/PcdLib.h>`；契约头 include `<Library/JsonLib.h>` | `ConfigCoreLib/ConfigCoreInternal.h:16`、`Contract/JsonDom.h:34` | 维护 | 6 |
-| D-13 | 元文件注释仍写"ASCII only：BaseTools 按宿主 locale 解析"，与已生效裁决相反 | `LvglPortLib/module.dsc.inc:2`、`LvglInputLib/module.dsc.inc:2`、`LvglFontCjkLib/module.dsc.inc:2` vs `docs/pins/S22-lvgl.md:55-59`（裁决：唯一硬约束是无 BOM） | 维护（会误导后续 agent 回改） | 3 |
+| D-13 | ~~元文件注释仍写"ASCII only：BaseTools 按宿主 locale 解析"~~ **已改完**：`LvglFontCjkLib` 那处随 `6b9ac09` 改，余下两处本轮卫生提交改；三处都换成"UTF-8 无 BOM 才是唯一硬约束 + 指向 `docs/pins/S22-lvgl.md` 的纠正" | `LvglPortLib/module.dsc.inc:2-7`、`LvglInputLib/module.dsc.inc:2-6`、`LvglFontCjkLib/module.dsc.inc:2-4`；三文件首 3 字节实测 `23 20 4c`（无 BOM） | 已消除（后续 agent 不会再被引导回改成纯 ASCII） | 完成 |
 | D-14 | 镜像校验面只覆盖 GPT，文件缺失与字体目录缺失均不可见；QEMU 引导检查失败被吞 | `verify-image.sh:12-24`、`integrate.sh:63/66`、`AGENTS.md:75` | 隐性 | 5 |
 | D-15 | X64 走 CLANGDWARF 时 `-DUEFI_BUILD` 是否生效**无法本机核实** | 平台侧只有 `EasyEfiPkg.dsc:36` 的 `GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD`；28 个 INF 只有 `GCC:` 一行（EasyEfiPkg 内 27 个 + `boot/ShellRunner/ShellRunner.inf`），只有 4 个 LVGL 库补了 `CLANGDWARF:`（`LvglLib.inf` BuildOptions、`LvglPortLib.inf`、`LvglInputLib.inf`、`LvglFontCjkLib.inf`）；`LvglFontCjkLib.inf` 注释自述风险 | 阻断（若 tools_def 的 CLANGDWARF FAMILY≠GCC，则 `LOG()` 静默为空、`EfiCompat.h` 走宿主分支） | **1（构建机首查项）** |
 | D-16 | PCD 读取宏不一致（`FixedPcdGet32` vs `PcdGet32`） | `EditorGlue.c:182` vs `FileManagerGlue.c:257`、`LauncherGlue.c:631`、`GuiDemo/UefiMain.c:471` | 维护 | 7 |
@@ -370,6 +370,8 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-18 | 三布局路径探测在两个应用各写一份 | `LauncherGlue.c:184-217`、`FileManagerGlue.c:151-168` | 维护 | 6 |
 | D-19 | `LvglFontCjkLib` 目录内留有未参与编译的上轮草稿 | `LvglFontCjkLib.inf` 注释（`FontBindInternal.h` / `LvFsDriver.c` 不列入 `[Sources]`，保留备查） | 维护 | 9 |
 | D-20 | 文档把 lvgl 的忽略规则归给根 `.gitignore`，实际在嵌套文件 | 根 `.gitignore` 无 `third_party/lvgl` 条目；`third_party/lvgl/.gitignore:2` 才是生效项（`git check-ignore -v` 实测） | 维护 | 9 |
+| D-21 | GuiDemo 的渲染层占了 `LV_` 前缀：7 个**本模块私有**宏用了 LVGL 的命名空间 | `Application/GuiDemo/GuiLvgl.c:85-91`（`LV_MAX_ROWS`/`LV_TEXT_CAP`/`LV_HELP_CAP`/`LV_NAME_CACHE`/`LV_SUB_CACHE`/`LV_LINE_BYTES`/`LV_NUM_CHARS`）；实测 `third_party/lvgl/src` 现在**没有**同名宏 ⇒ 当前无冲突，是抢注而非碰撞 | 维护（升级 LVGL 时同名宏会变成静默改值，`-Wmacro-redefined` 不一定开） | 6（改成 `GDLV_*` 是纯本地替换，风险极低） |
+| D-22 | 内网构建机地址（`用户@私有 IPv4`）曾写进 tracked 脚本/文档，仓库是**公开**的；本轮手工清干净，但没有机器可检查的门禁 | 清理前 8 处 / 6 文件：`third_party/fonts/fetch.sh:105`、`third_party/lvgl/fetch.sh:72`、`scripts/qemu-gui-smoke.sh:14`、`docs/font-cjk-budget.md:235`、`docs/gui-verification.md:4/67/320`、`docs/lvgl-gui-design.md:372`（均为注释/help 文本，无功能耦合）。现在对 tracked 文件 grep 那台主机的 IPv4 字面量（含 `\.` 转义写法）无命中，`@{u}` 亦无命中 ⇒ **`origin/main` 从未含它**，这是防未来 push 泄漏而非补已泄漏。**本行刻意不复述那个地址**——上一版写了 grep 命令原文，等于把它又请回仓库。用户名 `bob` 仍在 20+ 个 tracked 文件里（`/home/bob/etest` 一类脚本默认 workdir、HANDOFF.md、旧 .log），那是有功能缺省的字符串，批量替换要动已入库脚本，本轮刻意不做 | 隐性（一次粘贴即公开泄漏；同目录另有 `.psacowork/tmp_askpass.cmd` 明文口令，靠 `.gitignore:33/34` 挡着） | 3（`tools/` 里加一条"元文件/文档不得含私有 IPv4 字面量"的 grep 门禁即可，或并进 `tools/font/check.sh` 的邻居脚本） |
 
 与 `docs/lvgl-gui-design.md:347`（风险登记）的关系：那张表记**技术/外部**风险（LVGL 告警面、BaseTools 相对路径、
 真机固件差异）；本表只记**结构性**风险（边界、契约、命名、重复实现、接线缺口）。
@@ -381,6 +383,10 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 > `__has_include` 探测并在缺产物时退化成空表哨兵——剩下的只是"没烘焙"，不是名字错配）、
 > D-13（复核为真：三个 `module.dsc.inc` 第 2 行仍写着 "ASCII only"，与 `docs/pins/S22-lvgl.md` 的裁决相反，待改）。
 > **未逐条重验的行（D-2/D-3/D-4/D-5/D-7/D-9…D-20）按撰写时点保留**，引用前先自己 grep 一次证据行号。
+
+> **同日卫生轮追补**：上面戳里的 D-13 "待改"已改掉（三处 `module.dsc.inc` 见该行新证据，D-13 不再属于"未逐条重验"名单），
+> D-8 行按脚本现状重写。新增两行：**D-21**（`GuiLvgl.c` 抢注 `LV_` 前缀的 7 个私有宏）、
+> **D-22**（内网构建机地址曾出现在 6 个 tracked 文件 8 处，已清；`origin/main` 从未含它，所以这是防未来 push 泄漏，缺的是机器门禁）。
 
 ## 7. 架构层面的未决问题（需 leader / 用户拍板）
 

@@ -11,7 +11,7 @@
 #          [--expect FILE] [--keep]
 #
 # 前置（AGENTS.md 记录的服务器事实）:
-#   * Fedora aarch64 <user>@<build-host>，qemu-system-{aarch64,x86_64} + edk2 固件 +
+#   * Fedora aarch64 构建机（内网地址见本地 AGENTS.md，不入库），qemu-system-{aarch64,x86_64} + edk2 固件 +
 #     python3 + ntfs-3g + losetup；AA64 走 KVM（秒级），X64 走 TCG（约 2 分钟）。
 #   * workdir **必须在 /home 下**（/tmp 被 AppImage 挂载占满）→ 默认 /home/bob/etest。
 #   * QEMU 对镜像有**独占写锁**：先 killtest.sh 清残留，且**绝不**直接跑模板镜像

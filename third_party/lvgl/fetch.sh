@@ -69,7 +69,7 @@ else
     cat >&2 <<EOF
 download failed (no egress?). offline path:
   1) Windows side:  curl -L --socks5-hostname 127.0.0.1:10808 -o lvgl-${PIN_TAG}.tar.gz "$URL"
-  2) upload it:     scp lvgl-${PIN_TAG}.tar.gz <user>@<build-host>:~/
+  2) upload it:     scp lvgl-${PIN_TAG}.tar.gz <user>@<build-host>:~/   # 内网构建机，地址见本地 AGENTS.md（不入库）
   3) here:          bash third_party/lvgl/fetch.sh --from-file ~/lvgl-${PIN_TAG}.tar.gz
 EOF
     exit 1

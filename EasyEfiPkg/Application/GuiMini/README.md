@@ -227,6 +227,13 @@ GUIMINI OK arch=x64 res=1024x768 frames=42 tickms=4003 polls=3901 timers=16 keys
 
 ## 5. 接线检查表（INF 里写到的每个 LibraryClass 都查过）
 
+> **行号口径（2026-12-03 补）**：下表与 §1.1 引用的 `DSC line 63-68`、"接在 line 68 之后"，
+> 量的是**当时的工作树** `EasyEfiPkg/EasyEfiPkg.dsc`——那份文件里 S22 的六条 `!include`
+> （GuiCoreLib/LvglLib/LvglPortLib/LvglInputLib/LvglFontCjkLib/GuiDemo）**尚未提交**。
+> 已入库版本（`git show HEAD:EasyEfiPkg/EasyEfiPkg.dsc`，53 行）只有 line 13 与 line 49 两条相关映射，
+> 63-68 这些行号在 HEAD 里**不存在**。因此"line 64 已 `!include` LvglLib 碎片"目前是**本地待接线状态，不是已入库事实**；LvglLib
+> 编过之前这六行不进主 DSC（见 `docs/gui-verification.md`）。查表时先 `grep -n '!include' EasyEfiPkg/EasyEfiPkg.dsc` 重取行号。
+
 | LibraryClass | 某个 `.dec` 声明? | DSC 映射（可直接 grep） | 结论 |
 |---|---|---|---|
 | `UefiApplicationEntryPoint` | MdePkg.dec `[LibraryClasses]` | `EasyEfiPkg.dsc:23` | OK |

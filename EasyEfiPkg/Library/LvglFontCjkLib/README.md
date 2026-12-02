@@ -56,21 +56,38 @@ LvglPortInit() → CjkFontInit(&Cfg) → 绘制循环 → CjkFontDeinit() → Lv
 探测不到时，本文件里那张 `gCjkBakedFonts[] = { {0,NULL,0,0} }` 空表让 ① 层在编译期
 整层消失，链从 ② 开始（`Status.BakedSizes[]` 全 0、`BakedGlyphCount` 为 0），**INF 不用动**。
 
-### 有 node 的机器上怎么启用 ①（3 步）
+### 有 node 的机器上怎么启用 ①（3 步，聚合头由脚本一起生成）
 
 ```bash
 cd D:/EasyEFI
 # 1) 生成（需 export https_proxy=http://127.0.0.1:10808；脚本缺依赖时拒绝写占位产物）
+#    产物三件：generated/lv_font_cjk_<px>.c ×N、generated/baked-fonts.inc、
+#              generated/LvglFontCjkBaked.h（聚合头，脚本自己写，含 include guard）
 bash tools/font/gen-cjk-font.sh --font /d/path/NotoSansSC-Regular.otf --sizes "16 24"
-# 2) 写约定的聚合头（4 行，位置必须与本目录平级，或放 generated/ 并把 .inc 路径改成相对它）
-cat > EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkBaked.h <<'EOF'
-#include <Library/LvglLib.h>
-#include "BakedFonts.h"
-#include "generated/baked-fonts.inc"
-EOF
+# 2) 把 .c 接进 LvglLib.inf 的 [Sources]（脚本最后一行会把这条命令原样打出来，照抄即可）。
+#    漏这步 = 聚合头有 extern 声明、表有指针，但符号没人定义 → 链接期 undefined symbol。
+python3 scripts/gen-lvgl-sources.py --add "../LvglFontCjkLib/generated/lv_font_cjk_16.c" \
+                                    --add "../LvglFontCjkLib/generated/lv_font_cjk_24.c"
 # 3) 重新构建；Status.BakedSizes 出现 16/24 即生效
 bash scripts/build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64
 ```
+
+第 2 步那个脚本会**整份重写** `LvglLib.inf`（文件头 `LvglLib.inf:5-9` 自己声明 "GENERATED
+FILE - every part of it, including the [Sources] list, is rewritten"），所以**以后每次**重跑
+`gen-lvgl-sources.py` 都得把同样的 `--add` 带上，否则烘焙源静默掉出清单（改完可用
+`python3 scripts/gen-lvgl-sources.py --check` 只比对不写盘）；`gen-cjk-font.sh:16` 与
+`:556-558` 就是为这种情况留的告警。**反向约束**：`LvglFontCjkLib.inf` 自己的 `[Sources]`
+**不能**列 `generated/*.c`（没跑过脚本的机器会 BaseTools 报缺源文件直接炸；脚本 `:540-544`
+会拦这条，命中即 `rc=6`）。
+
+**不要再手写 `LvglFontCjkBaked.h`**：上面那段预处理探测的顺序是"与本文件平级"优先于
+`generated/`，手写一份就等于把脚本产物盖掉，之后
+换字号/换字重时新 `generated/` 会被静默忽略 —— 这类"烘焙了但没生效"最难归因。
+确实需要手写（例如把聚合头放到别处）时，先 `bash tools/font/gen-cjk-font.sh --check-only`：
+它校验产物四处自洽（`lv_font_cjk_<px>.c` / `baked-fonts.inc` / `LvglFontCjkBaked.h` /
+`LvglLib.inf` 的 `[Sources]`，见脚本 `:141-143`、`:489-495`），其中对聚合头查的就是那三处
+include（`<Library/LvglLib.h>`、`../BakedFonts.h`、`baked-fonts.inc`）加 include guard
+（`tools/font/gen-cjk-font.sh:526-529`）。
 
 前提：`generated/baked-fonts.inc`（脚本产物）**定义** `gCjkBakedFonts[]`，条目形如
 `{ 16, &lv_font_cjk_16, 字形数, 位图字节 }`，表尾 `{0,NULL,0,0}` 哨兵——脚本已是这个

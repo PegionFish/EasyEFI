@@ -1,7 +1,7 @@
 # S22 图形 GUI（LVGL）验证方案 —— 键盘优先（K1–K17）｜ 鼠标与中文（G1–G6）｜ 构建机核对（M 系列）
 
 日期：2026-12-02（§1–§6）｜ 2026-12-03 追加 §7 键盘优先验收矩阵、§8 Fedora 构建机核对清单
-｜ 流：S6 QEMU GUI 测试基建 ｜ 平台：Fedora aarch64（<user>@<build-host>，`/dev/kvm`）
+｜ 流：S6 QEMU GUI 测试基建 ｜ 平台：Fedora aarch64 内网构建机（地址见本地 `AGENTS.md`，不入库），`/dev/kvm`
 定位：本文只描述**如何证明** GUI 工作，不描述 GUI 本身（设计见 `docs/lvgl-gui-design.md`，
 `EasyEfiPkg/Library/LvglPortLib/` 等实现属另一条流）。表内所有「未运行」都是字面意思：
 本流交付物在 Windows 侧完成，**Windows 本机没有 qemu / 可用的 python3 / C 编译器 / edk2 / make，
@@ -64,7 +64,7 @@
 ## 4. 服务器命令序列（本流的执行入口）
 
 ```bash
-ssh <user>@<build-host>            # 或按 .psacowork/sshx.cmd 的 askpass 包装
+ssh <user>@<build-host>   # 内网构建机，地址见本地 AGENTS.md（不入库）；认证走 .psacowork/sshx.cmd 的 askpass 包装
 cd ~/EasyEFI && git pull
 # 0) 前置：已构建出双架构产物并生成集成镜像（AGENTS.md 配方）
 #    NO_DOCKER=1 WORKDIR=$HOME/EasyEFI bash scripts/integrate.sh
@@ -317,7 +317,7 @@ python3 scripts/qemu-mouse.py --qmp $W/qk.sock --script $W/k01.actions --outdir 
 `AGENTS.md` 已写明「本机无 edk2/gcc/make/node/python，任何"已编译/已测试"的说法都不可信」——
 本节把它变成可勾选、可执行、可回写的动作序列。所有「预期」都是**待验证**，不是结论。
 
-环境事实（`AGENTS.md` 2026-11-30 起主力构建机）：内网 Fedora aarch64 `<user>@<build-host>`，
+环境事实（`AGENTS.md` 2026-11-30 起主力构建机）：内网 Fedora aarch64（地址只写在本地的 `AGENTS.md`，不入库），
 **无外网、无 Docker、无 node**，有 `/dev/kvm`；edk2 树在仓库外 `~/.cache/easyefi/edk2`
 （锁 SHA `2970e5699ba6267f3384ffab20f96647578aebc8`，见 `docs/pins/S00-edk2.md`）；
 单模块构建 `bash scripts/build-one.sh <inf> <X64|AARCH64> [toolchain] [dsc]`，
