@@ -1,0 +1,66 @@
+## GuiDemo - S22 LVGL GUI demo application (view model + LVGL front end + wiring)
+## Comments here are ASCII by choice, not by necessity: this repo's committed
+## .inf/.dsc files already carry Chinese comments and build fine on the server
+## (see the "meta file encoding" section of docs/pins/S22-lvgl.md). The only
+## hard rule is no UTF-8 BOM -- verified byte-wise for every file here.
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = GuiDemo
+  FILE_GUID      = 9E4B71C2-5D83-4A6F-B0E1-7C2F49D8A315
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = UefiMain
+
+[Sources]
+  GuiDemoCore.h
+  GuiDemoCore.c
+  GuiLvgl.h
+  GuiLvgl.c
+  UefiMain.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  RedfishPkg/RedfishPkg.dec   # JsonLib.h include path via Contract/GuiView.h -> ConfigSchema.h -> JsonDom.h
+  EasyEfiPkg/EasyEfiPkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  MemoryAllocationLib
+  DevicePathLib
+  DebugLib
+  PcdLib
+  EfiCompatLib
+  LogLib
+  GuiCoreLib
+  ExecVolumeLib
+  ExecImageLib
+  LvglLib
+  LvglPortLib
+  LvglInputLib
+  # Font decoupling (see docs in GuiLvgl.c): this module builds WITHOUT
+  # LvglFontCjkLib by default and uses LVGL's own montserrat_16 / simsun_16_cjk.
+  # To wire the CJK font library in, add "LvglFontCjkLib" here AND add
+  # -DGUI_DEMO_WITH_CJK_FONT to the BuildOptions below. Two lines, nothing else.
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid       ## CONSUMES
+  gEfiDevicePathProtocolGuid        ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid  ## CONSUMES
+
+[Pcd]
+  gEasyEfiPkgTokenSpaceGuid.PcdEditorMaxFileSize  ## CONSUMES
+
+# No protocol is required at entry: LvglPortLib locates GOP itself and this module
+# degrades to text mode when it is missing, so an empty Depex would be wrong here.
+[Depex]
+  TRUE
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD
