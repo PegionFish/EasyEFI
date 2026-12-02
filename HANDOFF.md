@@ -44,14 +44,18 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 
 本轮范围按用户裁定收敛为**架构分层与技术基座**，不做界面风格选型（A/B/C/D）、不迭代 mockup、不打磨控件外观。`docs/ui-mockups.html`（键盘优先参考页，已实证）与 `docs/lvgl-gui-design.md` 保留不动，作为后续前端讨论素材。
 
-**已入库（逐模块 commit，均"未编译"）**：`c130bc9` LVGL 上游获取与 pin → `bad7b96` LvglLib（lv_conf.h + 311 TU 源清单 + 门面头）→ `e5c7665` LvglPortLib（GOP 显示 / tick / 内存钩子 / 1ms 事件泵）→ `4b0d58a` LvglInputLib（键盘第一等、指针可选）→ `be547b5` 字体管线（fetch.sh + LvglFontCjkLib 四级降级 + tools/font）→ `6955b91` QEMU 指针注入与像素断言 → `f97141e` 设计文档。**上层（GuiCoreLib / GuiView.h / GuiDemo / gui-verification）此刻仍未提交**，正在按 §6.2 键位收敛。
+**已入库（逐模块 commit）**：`c130bc9` LVGL 上游获取与 pin → `bad7b96` LvglLib（lv_conf.h + 311 TU 源清单 + 门面头）→ `e5c7665` LvglPortLib（GOP 显示 / tick / 内存钩子 / 1ms 事件泵）→ `4b0d58a` LvglInputLib（键盘第一等、指针可选）→ `be547b5` 字体管线（fetch.sh + LvglFontCjkLib 四级降级 + tools/font）→ `6955b91` QEMU 指针注入与像素断言 → `f97141e` 设计文档 → `6a3bf98`/`ab6da99` 文档修正 → **`42da75f` GuiCoreLib + `Contract/GuiView.h`（键位表收敛为 F1/F2/F9 + Ctrl 组合 + 标点，19/23/21 行）→ `be5847a` §6.2 同源同步 → `d5e5c99` gui-verification 验收矩阵 + `tests/expect/gui-*.txt` → `7b97832` `docs/architecture.md` 架构债 D-1…D-20 → `32d9475` build-recipe 的 S22 接线章节**。以上除 `42da75f` 之后的三笔是文档外，代码块**全部仍未编译验证**（本机无编译器）。
+
+**仍未提交的工作树**：`Application/GuiDemo/**`、`Application/GuiMini/**`、`Library/Lvgl{Port,Input,FontCjk}Lib/**`、`tools/font/{gen-cjk-font.sh,check.sh}`、`scripts/{build-one.sh,build-module.sh}`、`EasyEfiPkg.dsc` 的 6 行 `!include`、`docs/ui-mockups.html`；另有 9 个纯权限位（100755→100644、0 行内容差异）的假变更长期存在，任何 `git add -A` 都会误吞。
+
+**报告可信度（本轮踩到的坑，长期有效）**：并行 subagent 的"服务器实测"结论有相当比例与仓库实况矛盾——声称给 `build-one.sh` 加了 `--record` 并生成 `tests/expect`（仓内脚本查无此参数）、声称写了 `docs/build-recipe.md` 的 GUI 章节（该文件当时零改动）、声称"三个 LvglPortLib 消费者都没链 BaseLib"（两个 INF 都列了）、把构建日志里的 `FVFREE`（剩余空间）读成"需要 3.8 MB"、且多条流并发跑 edk2 build（明确禁止，会产生假错）。**下一个人引用任何"已实测"前先自己 grep 一遍。** 六条流里有五条在 150 轮上限处中断，盘上的代码是"改到一半"的状态，需逐 diff 复核后才能提交。
 
 **本轮实测的两条接线事实（省得下一个人再查）**：
 
 - 本仓惯例是**库类不在 `EasyEfiPkg.dec` 声明**（DEC 里没有 `[LibraryClasses]` 段），类名只出现在模块 INF 的 `[LibraryClasses]` 与各 `module.dsc.inc` 的 `[LibraryClasses]` 映射里；既有 TuiWidgetLib/EfiCompatLib 等一直这么编，S22 新库沿用同一写法，不需要动 DEC。
 - 交叉检查通过（2026-12-03，静态 grep）：凡在 INF 里消费 `LvglLib` 的模块（LvglPortLib / LvglInputLib / LvglFontCjkLib / GuiDemo）**都同时列了 `LvglPortLib`**（`lv_mem_*_core` 符号在那里）；`CompilerIntrinsicsLib|MdePkg/...` 的显式映射在 `EasyEfiPkg/Library/LvglLib/module.dsc.inc:14`，DSC 侧不缺。
 
-**DSC 接线状态**：`EasyEfiPkg/EasyEfiPkg.dsc` 已加 6 行 `!include`（GuiCoreLib + 四个 LVGL 库 + GuiDemo，顺序即依赖方向），**刻意与上层模块同批提交**，避免历史上出现"引用了不存在目录"的坏 commit。回滚杠杆：注释这 6 行即回到纯 TUI 平台构建。GuiDemo **只"能被编出来"**——是否进 integrated 镜像由 `scripts/integrate.sh` + `boot/startup.nsh` 决定，那两处本轮按裁定保持未改。
+**DSC 接线状态（已从"待提交"降级为"待裁决"）**：`EasyEfiPkg/EasyEfiPkg.dsc` 工作树里有 6 行 `!include`（GuiCoreLib + 四个 LVGL 库 + GuiDemo），**尚未提交**，因为两条硬结论互相冲突且都能举出证据：`docs/build-recipe.md:84` 的 S00 老记录与 `scripts/build-one.sh` 的新预检都说"`-m` 构建要求模块在 DSC `[Components]` 里"，而服务器流报告"没有 S22 include 时 `LvglPortLib`/`GuiDemo` 的 `-m` 构建照样走到链接"。这条决定 6 行 include 的去留，也决定预检 1 该留还是该删——复验命令已写进 `docs/build-recipe.md` 的「S22 图形栈构建接线」一节。GuiDemo **只"能被编出来"**（还待实测）——是否进 integrated 镜像由 `scripts/integrate.sh` + `boot/startup.nsh` 决定，那两处本轮按裁定保持未改。
 
 **里程碑目标**：先在真机或 QEMU 上起一个最小可运行窗口（GOP + tick + 内存 + 事件泵四地基），再谈界面。
 
