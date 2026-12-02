@@ -25,16 +25,22 @@ TARGETS=("$@")
 if [ "${#TARGETS[@]}" -eq 0 ]; then TARGETS=("$ROOT/EasyEfiPkg" "$ROOT/boot"); fi
 
 FILES=()
+SKIPPED=0
 for t in "${TARGETS[@]}"; do
   if [ -d "$t" ]; then
     while IFS= read -r f; do FILES+=("$f"); done < <(find "$t" -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' \) | sort)
   elif [ -f "$t" ]; then
-    FILES+=("$t")
+    # 显式给文件也按扩展名过滤：把 docs/*.md 之类塞进来会得到一堆"markdown 代码块里的
+    # 星号斜杠"这种无意义发现，故一律跳过并计数。
+    case "$t" in
+      *.c|*.h|*.S) FILES+=("$t") ;;
+      *) SKIPPED=$((SKIPPED + 1)) ;;
+    esac
   else
     echo "!! 不存在：$t" >&2; exit 2
   fi
 done
-if [ "${#FILES[@]}" -eq 0 ]; then echo "!! 没有可扫文件"; exit 2; fi
+if [ "${#FILES[@]}" -eq 0 ]; then echo "!! 没有可扫文件（.c/.h/.S；跳过了 $SKIPPED 个其它类型）"; exit 2; fi
 
 export LC_ALL=C
 OUT="$(mktemp)" || { echo "!! mktemp 失败" >&2; exit 2; }
@@ -85,8 +91,8 @@ rc=$?
 if [ "$rc" -ne 0 ]; then cat "$OUT"; exit 1; fi
 if [ -s "$OUT" ]; then
   cat "$OUT"
-  echo "-- 共 $(wc -l < "$OUT" | tr -d ' ') 处发现（扫了 ${#FILES[@]} 个文件）"
+  echo "-- 共 $(wc -l < "$OUT" | tr -d ' ') 处发现（扫了 ${#FILES[@]} 个文件，跳过非 .c/.h/.S $SKIPPED 个）"
   exit 1
 fi
-echo "-- OK：${#FILES[@]} 个文件，注释词法干净（NESTED /* / UNMATCHED */ / QUOTE-CLOSED 均无）"
+echo "-- OK：${#FILES[@]} 个文件，注释词法干净（NESTED /* / UNMATCHED */ / QUOTE-CLOSED 均无；跳过非 .c/.h/.S $SKIPPED 个）"
 exit 0
