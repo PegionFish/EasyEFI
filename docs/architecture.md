@@ -371,7 +371,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-19 | `LvglFontCjkLib` 目录内留有未参与编译的上轮草稿 | `LvglFontCjkLib.inf` 注释（`FontBindInternal.h` / `LvFsDriver.c` 不列入 `[Sources]`，保留备查） | 维护 | 9 |
 | D-20 | 文档把 lvgl 的忽略规则归给根 `.gitignore`，实际在嵌套文件 | 根 `.gitignore` 无 `third_party/lvgl` 条目；`third_party/lvgl/.gitignore:2` 才是生效项（`git check-ignore -v` 实测） | 维护 | 9 |
 | D-21 | GuiDemo 的渲染层占了 `LV_` 前缀：7 个**本模块私有**宏用了 LVGL 的命名空间 | `Application/GuiDemo/GuiLvgl.c:85-91`（`LV_MAX_ROWS`/`LV_TEXT_CAP`/`LV_HELP_CAP`/`LV_NAME_CACHE`/`LV_SUB_CACHE`/`LV_LINE_BYTES`/`LV_NUM_CHARS`）；实测 `third_party/lvgl/src` 现在**没有**同名宏 ⇒ 当前无冲突，是抢注而非碰撞 | 维护（升级 LVGL 时同名宏会变成静默改值，`-Wmacro-redefined` 不一定开） | 6（改成 `GDLV_*` 是纯本地替换，风险极低） |
-| D-22 | 内网构建机地址（`用户@私有 IPv4`）曾写进 tracked 脚本/文档，仓库是**公开**的；本轮手工清干净，但没有机器可检查的门禁 | 清理前 8 处 / 6 文件：`third_party/fonts/fetch.sh:105`、`third_party/lvgl/fetch.sh:72`、`scripts/qemu-gui-smoke.sh:14`、`docs/font-cjk-budget.md:235`、`docs/gui-verification.md:4/67/320`、`docs/lvgl-gui-design.md:372`（均为注释/help 文本，无功能耦合）。现在对 tracked 文件 grep 那台主机的 IPv4 字面量（含 `\.` 转义写法）无命中，`@{u}` 亦无命中 ⇒ **`origin/main` 从未含它**，这是防未来 push 泄漏而非补已泄漏。**本行刻意不复述那个地址**——上一版写了 grep 命令原文，等于把它又请回仓库。用户名 `bob` 仍在 20+ 个 tracked 文件里（`/home/bob/etest` 一类脚本默认 workdir、HANDOFF.md、旧 .log），那是有功能缺省的字符串，批量替换要动已入库脚本，本轮刻意不做 | 隐性（一次粘贴即公开泄漏；同目录另有 `.psacowork/tmp_askpass.cmd` 明文口令，靠 `.gitignore:33/34` 挡着） | 3（`tools/` 里加一条"元文件/文档不得含私有 IPv4 字面量"的 grep 门禁即可，或并进 `tools/font/check.sh` 的邻居脚本） |
+| D-22 | 内网构建机地址（`用户@私有 IPv4`）曾写进 tracked 脚本/文档，仓库是**公开**的；本轮手工清干净，**现在有机器门禁**：`tools/check-secrets.sh` | 清理前 8 处 / 6 文件：`third_party/fonts/fetch.sh:105`、`third_party/lvgl/fetch.sh:72`、`scripts/qemu-gui-smoke.sh:14`、`docs/font-cjk-budget.md:235`、`docs/gui-verification.md:4/67/320`、`docs/lvgl-gui-design.md:372`（均为注释/help 文本，无功能耦合）。现在对 tracked 文件 grep 那台主机的 IPv4 字面量（含 `\.` 转义写法）无命中，`@{u}` 亦无命中 ⇒ **`origin/main` 从未含它**，这是防未来 push 泄漏而非补已泄漏。**本行刻意不复述那个地址**——上一版写了 grep 命令原文，等于把它又请回仓库。用户名 `bob` 仍在 20+ 个 tracked 文件里（`/home/bob/etest` 一类脚本默认 workdir、HANDOFF.md、旧 .log），那是有功能缺省的字符串，批量替换要动已入库脚本，本轮刻意不做 | 隐性（一次粘贴即公开泄漏；同目录另有 `.psacowork/tmp_askpass.cmd` 明文口令，靠 `.gitignore:33/34` 挡着） | 2（2026-12-03 已落机器门禁：`tools/check-secrets.sh`，用法/实测/局限见 `docs/build-recipe.md` 的"公开仓库卫生门"。**仍缺的是接线**——本仓库没有自建 `.git/hooks`，也没有 CI，所以它靠人在 push 前主动跑；`--self-test` 只能证明检测器没坏，证明不了有人跑过） |
 | D-23 | GuiCoreLib 的宿主回归还红着 5 条 ⇒ "核心视图逻辑有宿主锁"这个前提**目前不成立** | 逐条定责见 `docs/guicore-host-test-triage.md`（①键位条 Cap 语义没进契约、且装不下时**整条绑定被静默丢弃**；②`GuiView.h:140-141` 与实现、与测试三方对 PgDn 口径不一致；③④测试期望与 `GuiView.h:134` 的"上越界→贴顶"、与 `GuiViewPathNormalize` 的分隔符分工互相矛盾；⑤缺一次带打印的重跑）。跑法：`cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test`（需 cc + ASan/UBSan；本机 `gcc/cc/make` 全 MISSING，**本轮未跑过**） | 阻断（M1/M2 的回归前提）+ 用户可见（键位条少一条提示、PgDn 手感） | 2 |
 
 与 `docs/lvgl-gui-design.md:347`（风险登记）的关系：那张表记**技术/外部**风险（LVGL 告警面、BaseTools 相对路径、
@@ -387,7 +387,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 > **同日卫生轮追补**：上面戳里的 D-13 "待改"已改掉（三处 `module.dsc.inc` 见该行新证据，D-13 不再属于"未逐条重验"名单），
 > D-8 行按脚本现状重写。新增两行：**D-21**（`GuiLvgl.c` 抢注 `LV_` 前缀的 7 个私有宏）、
-> **D-22**（内网构建机地址曾出现在 6 个 tracked 文件 8 处，已清；`origin/main` 从未含它，所以这是防未来 push 泄漏，缺的是机器门禁）。
+> **D-22**（内网构建机地址曾出现在 6 个 tracked 文件 8 处，已清；`origin/main` 从未含它，所以这是防未来 push 泄漏。机器门禁同日已落 = `tools/check-secrets.sh`，缺的变成"没人接进 hook/CI"）。
 
 ## 7. 架构层面的未决问题（需 leader / 用户拍板）
 

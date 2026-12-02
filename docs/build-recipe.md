@@ -165,6 +165,32 @@ bash tools/check-comments.sh <文件或目录>…          # 指定范围；目�
 以及被合并到同一行的声明（`DisplayGop.c:159` 的 `*mGop;…STATIC lv_display_t *mDisp;`
 就是这种，`mDisp` 后续被用 13 次）。
 
+### 公开仓库卫生门（tracked 内容里不该出现的字符串）
+
+"记不住哪句是内网地址"和"记不住哪行注释有星号斜杠"是同一类问题，所以同样落成一条命令。
+背景见 `docs/architecture.md` D-22：`用户@私有IP` 曾在 6 个 tracked 文件出现 8 处，而 `origin/main`
+从未含它 ⇒ 这是**防未来 push 泄漏**的门，不是补已泄漏。
+
+```bash
+bash tools/check-secrets.sh                # A 内网痕迹 / B 口令赋值 / C 机密路径 / D 元文件 BOM / E 自检
+bash tools/check-secrets.sh --self-test    # 造 fixture 证明检测器没静默失效，通过即 exit 2
+bash tools/check-secrets.sh --quiet        # 只打 FAIL/WARN 与它们的 文件:行号
+```
+
+退出码：0 全绿 / 1 有 FAIL（**不要 push**）/ 2 只有 WARN 或 `--self-test` 通过 / 3 环境缺 git。
+脚本任何分支都**不回显被匹配到的原文**，只打 `文件:行号` 与命中类型——否则"运行安全检查"这件事
+本身就成了泄漏渠道（commit message 同理）。
+
+本机 2026-12-03 实跑：`--self-test` **6/6 条检测路径有效**（含"127.0.0.1 不算泄漏"那条反向用例）；
+全仓 **7 PASS / 0 WARN / 0 FAIL**（exit 0，70 个 `.inf/.dsc/.dec/.inc/.nsh` 无 BOM）。
+另在临时 git 库里做过正对照：塞进私有 IP、私钥块（`-----BEGIN … PRIVATE KEY-----`，此处用省略号
+正是为了让本门禁的 `RE_KEY` 匹配不上自己）、`PASSWORD=`、带 BOM 的 `.inf` 各一条，
+脚本如实翻红 `2 FAIL / 1 WARN`（exit 1），且它自己的输出里 grep 不到那几句原文。
+
+**它查不到的**：跨行拼接的字符串、编码/压缩后的地址、非 `PASS(WORD)|SECRET|TOKEN =` 形态的口令、
+以及"已经 push 出去的历史"（只看当前 tracked 集合）；用户名 `bob` 作为脚本默认 workdir 有功能耦合，
+也不在检测范围（见 D-22）。
+
 ### 待裁决（必须上机，且**串行**跑——edk2 build 不可并发）
 
 1. ~~**`-m` 到底要不要模块在 DSC `[Components]` 里。**~~ **已裁决（2026-12-03 服务器实证）：
