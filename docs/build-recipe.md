@@ -134,18 +134,59 @@ sudo bash scripts/qemu-gui-smoke.sh --arch x64 --timeout 420       # X64 走 TCG
   烘焙脚本 `tools/font/gen-cjk-font.sh:5-7` 产出的正是这三个名字（`.c` / `baked-fonts.inc` /
   聚合头），另有 `--check-only` 与 `tools/font/check.sh` 做四处一致性校验。
 
+### 词法类编译阻塞（`-Wall -Werror` 下必炸，2026-12-03 已整机清干净）
+
+构建机 `Conf/tools_def.txt:590`（GCC）与 `:1157`（CLANGDWARF 继承）都带 `-Wall -Werror`，
+所以下面三类不是风格问题，是硬错误。服务器实证样本：
+`lv_conf.h:21:72: error: missing terminating " character [-Werror]`、
+`GuiMini.c:724:28: error: '/*' within block comment [-Werror,-Wcomment]`。
+
+1. **块注释里不能出现 `*/`，即使在引号内**：C 的词法分析在第一个 `*/` 处结束注释，
+   注释后半段会变成代码。典型形态是注释里写 `lv_indev_t*/lv_group_t*` 或 `"*/"`。
+2. **块注释里不能出现嵌套 `/*`**：`-Wcomment` + `-Werror` = 编译失败。典型形态是
+   注释里提到文件名通配 `tests/expect/*.txt` 或 `widgets/*.c`。
+3. **`#warning` 在 `-Werror` 下是错误**，不能用来实现"缺件也能编译"的软告警。
+
+自查（只读，本机/服务器都可；按字符状态推进，比 grep 可靠，且把 `.S` 一起扫——
+`.S` 经 PP 预处理，同样吃这套规则）：
+
+```bash
+bash tools/check-comments.sh                      # 默认扫 EasyEfiPkg + boot（118 个文件），有发现即 exit 1
+bash tools/check-comments.sh <文件或目录>…          # 指定范围；目录展开为 .c/.h/.S
+```
+
+本机 2026-12-03 实跑：修完 `8a5ab1a` 三处，再修 `AArch64GetSystemCount.S:20`（注释里写了
+星号斜杠配对的块注释示例 → 1 处 NESTED + 1 处 UNMATCHED，后果是第 22 行那句
+`#include <AsmMacroLib.h>` 从注释文字变成真 include）之后，全树 **0 发现**。
+**这脚本查不到的两类要人工看**：注释提前结束后"漏出来"的那行代码（表现为大片注释变成代码），
+以及被合并到同一行的声明（`DisplayGop.c:159` 的 `*mGop;…STATIC lv_display_t *mDisp;`
+就是这种，`mDisp` 后续被用 13 次）。
+
 ### 待裁决（必须上机，且**串行**跑——edk2 build 不可并发）
 
-1. **`-m` 到底要不要模块在 DSC `[Components]` 里。** 本节 S00 踩坑记录（上方第 84 行）说
-   "必须列入"，`scripts/build-one.sh` 新预检 1 据此实现；但两条服务器流报告"DSC 没有 S22
-   include 时 `LvglPortLib` / `GuiDemo` 的 `-m` 构建照样走到链接"。二者互斥，且决定预检 1
-   该删还是该留、6 行 `!include` 该提交还是该回滚。复验（在未加 include 的 DSC 上）：
+1. ~~**`-m` 到底要不要模块在 DSC `[Components]` 里。**~~ **已裁决（2026-12-03 服务器实证）：
+   要。** 未列入平台 DSC 的模块走 `-m` 直接报
+   `error F002: Module for [X64] is not a component of active platform`（GuiMini 不在 DSC 时
+   实测；该轮为拿到后面的真实编译错误，用的是服务器上一次性副本
+   `EasyEfiPkg.u8probe.dsc`，跑完即删，仓库 DSC 未动）。因此：S00 第 84 行那条记录正确、
+   `scripts/build-one.sh` 预检 1 保留、两条"DSC 没 include 也能编"的流报作废。
+   **但 6 行 `!include` 仍不提交**：一旦提交，完整平台构建就会去编 `LvglLib` 的 311 个上游
+   .c，而 AARCH64 在 `LV_USE_TINY_TTF=1` 下从没编过（见下条），等于把一个已知会红的模块
+   接进 `integrate.sh` 的路径。顺序应为：先定 tiny_ttf 取舍 → 双架构把 6 个模块真编过 →
+   再单独一个 commit 接 DSC。复验命令（保留备查）：
    ```bash
    grep -n "LvglPortLib.inf" EasyEfiPkg/EasyEfiPkg.dsc EasyEfiPkg/Library/LvglPortLib/module.dsc.inc
    bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64; echo rc=$?
    ```
-   预期二选一：`rc=0` → 预检 1 与 S00 那条记录都需改写；报 `not a component of active
-   platform` → 6 行 include 是必需项，先提交再接别的。
+1b. **`LV_USE_TINY_TTF` 在 AARCH64 下必挂（未拍板，属产品行为）。** 实证：
+   `stb_truetype_htcw.h:2959:17: error: '-mgeneral-regs-only' is incompatible with the use
+   of floating-point types`——`LvglLib` 是 BASE 模块，AARCH64/GCC 对它加 `CC_XIPFLAGS`，
+   任何 double 都编不过；服务器两条"GuiDemo 双架构通过"的记录，是 U7 把
+   `lv_conf.h` 的 `LV_USE_TINY_TTF` 改成 0（并私改 `lv_tiny_ttf.c` 三行）之后拿到的，
+   **这两处改动没有回传本机树**。取舍影响的是"运行时读 TTF 出中文"的能力
+   （`CjkFont.c` 的 ②/③ 层），关掉只剩 ① 烘焙位图 + ④ LVGL 自带 simsun，
+   所以不自行拍板；`build-one.sh` 的 BASE/AARCH64 提醒就是为这条留的。
+
 2. **构建日志里 `FVFREE` 的读法。** 它是 FV 的**剩余**字节数，不是需求字节数；有流把它当成
    "GuiDemo 需要 3.8 MB 所以放不下 3 MiB 区"，据此断言 GUI 进镜像会溢出。要判断 GuiDemo 装不装得下，
    要看 `.efi` 实际大小与 `FVFREE` 的变化量，别只读一个数：
