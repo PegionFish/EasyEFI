@@ -1,0 +1,60 @@
+## LvglPortLib — LVGL UEFI 移植层（S22；UEFI-only）
+## 显示：GOP 整屏后备缓冲 + DIRECT 直渲（XRGB8888 与 BLT_PIXEL 逐字节同序，零转换）
+## 节拍：X64 TSC / AARCH64 CNTPCT_EL0（不用 TimerLib，见 TickTimer.c 头注释）
+## 内存：lv_mem_*_core 基于 AllocatePool/FreePool（UEFI 池无 realloc）
+## 事件泵：1ms EVT_TIMER + WaitForEvent（固件输入驱动靠 TPL_NOTIFY 通知填队列）
+## 依赖：LvglLib 提供 <Library/LvglLib.h>（lvgl.h + 本仓库 lv_conf.h 的装配入口）
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = LvglPortLib
+  FILE_GUID      = A1F0C7D4-2E8B-4E3A-9C51-7B6D2F4A8E10
+  MODULE_TYPE    = UEFI_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = LvglPortLib|UEFI_APPLICATION UEFI_DRIVER DXE_DRIVER
+
+[Sources]
+  LvglPort.c
+  DisplayGop.c
+  TickTimer.c
+  MemAlloc.c
+  LvglMath.c
+  LvglPortInternal.h
+  # 契约头在包内（EasyEfiPkg/Include/Contract/LvglPort.h），经 [Packages]
+  # 的 Include 路径解析，不在本 INF 目录，故不列入 [Sources]。
+
+#
+# AARCH64 节拍源用 GCC 语法的 .S（CNTPCT_EL0/CNTFRQ_EL0 无 BaseLib 封装）。
+# X64 走 BaseLib 的 AsmReadTsc()，不需要汇编文件。
+# 本项目 AARCH64 工具链为 GCC、X64 为 CLANGDWARF（见 AGENTS.md），
+# 故该文件只会进 GCC 构建；CLANGDWARF 不构建 AARCH64，无冲突。
+#
+[Sources.AARCH64]
+  AArch64GetSystemCount.S
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EasyEfiPkg/EasyEfiPkg.dec
+
+[LibraryClasses]
+  LvglLib
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  DebugLib
+  LogLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid          ## CONSUMES
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD
+  CLANGDWARF:*_*_*_CC_FLAGS = -DUEFI_BUILD
+  #
+  # 若要切到 PARTIAL 1/10 屏双缓冲（内存预算约为 DIRECT 的 1/5，代价是脏区
+  # 分片重绘），取消下一行注释即可；DIRECT 分配失败时 DisplayGop.c 也会
+  # 运行时自动降级到 PARTIAL。后续主 agent 接线后可提升为 PCD。
+  # GCC:*_*_*_CC_FLAGS = -DLVGL_PORT_RENDER_PARTIAL=1
+  #
+  # GCC:*_*_AARCH64_AS_FLAGS = --noexecstack   # 如需（当前 .S 无需额外汇编选项）

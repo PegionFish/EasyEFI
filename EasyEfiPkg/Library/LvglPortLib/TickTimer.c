@@ -1,0 +1,150 @@
+/** @file
+  LVGL 毫秒节拍源：X64 直读 TSC（时间戳计数器），AARCH64 直读 CNTPCT_EL0
+  系统计数器（汇编见 AArch64GetSystemCount.S），频率用一次 gBS->Stall()
+  标定。
+
+  为什么不走 MdePkg 的 TimerLib（三条路都是死路，先例项目实机取证结论）：
+    - BaseTimerLibNullTemplate：GetPerformanceCounter 直接 ASSERT(FALSE)
+      并返回 0，是占位空模板；
+    - SecPeiDxeTimerLibCpu：读本地 APIC 定时器当前计数，而 DXE 阶段固件
+      从不启动该定时器（TMICT 恒 0），读数恒 0；
+    - AcpiTimerLib（OvmfPkg/PcAtChipsetPkg）：暴露的是原始 24bit PM 定时器
+      （3.579545MHz），约 4.7 秒回绕一次，GUI 会话必然踩中。
+  TSC/CNTPCT_EL0 都是 64bit 单调计数器（现代 CPU/QEMU/KVM 均 invariant），
+  不回绕、不依赖任何定时器驱动：X64 用 BaseLib 的 AsmReadTsc()，AARCH64
+  用 AArch64GetSystemCount()（UEFI 应用运行在 EL1，EL1 读 CNTPCT_EL0 不受
+  CNTKCTL_EL1.EL0PCTEN 门控、不会 trap——该位只管 EL0 访问）。
+
+  标定与换算的数值边界（照先例的推导水准，逐条写清）：
+    - 标定窗口 100ms：X64 TSC 按 5GHz 上限差值 ~5e8，乘 1e6 后 ~5e14，
+      距 2^64≈1.8e19 有五个数量级余量；AARCH64 计数器典型 24~64MHz
+      （QEMU/KVM virt 为 62.5MHz），差值 ~6.25e6，乘后 ~6.25e12，同样安全。
+      先乘后除（MultU64x32 → DivU64x32），不要求窗口整除 1e6。
+    - 频率精度：Stall 基于固件定时器（OVMF x86 为 PM 定时器 ~0.28us 分辨、
+      OVMF armvirt 为 arch timer），100ms 窗口下量化误差 ~3ppm；±1 计数的
+      采样抖动在 3GHz TSC 下 ~3ppb。对 UI tick（33ms 刷新周期）完全无感。
+    - 毫秒换算用 freq/1000（kHz）整除：任何现实频率（<4.3GHz）的 kHz 值
+      都远小于 2^32；整除截断的相对误差 ~1/freq_khz（3GHz 时 0.3ppb）。
+    - UINT32 毫秒自然回绕 ~49.7 天：LVGL 的 lv_tick_elaps() 按 uint32
+      无符号差值处理回绕，无需在此消除。
+
+  标定失败兜底（避免除零/冻结）：
+    - AARCH64：Stall 失效（差值 0 或频率 <1kHz 的荒谬值）时退回读
+      CNTFRQ_EL0——系统计数器标称频率由固件写入，KVM/QEMU 与真机都可靠；
+      CNTFRQ 也不在合理区间（1MHz~1GHz）时才落到 1MHz 常量。
+    - X64：无架构频率寄存器可读，只能落 1MHz 常量——tick 变慢 1000 倍
+      （表现为动画/超时迟缓）但不崩、不除零；真实 x86 固件的 Stall
+      基于 PM 定时器，实测从未失效。
+**/
+
+#include "Contract/LvglPort.h"
+#include "LvglPortInternal.h"
+
+#include <Library/BaseLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+
+/// 标定窗口：Stall 100ms（100000us）。窗口越长频率误差越小，100ms 对
+/// 启动速度无感（先例同值）。
+#define LV_TICK_CALIBRATION_US  100000
+
+/// 标定结果的合理性下限（Hz）：低于此值视为 Stall 失效。
+#define LV_TICK_FREQ_SANITY_MIN  1000ULL
+
+/// CNTFRQ_EL0 兜底的合理性区间（Hz）：现实系统计数器 1MHz~1GHz。
+#define LV_TICK_CNTFRQ_MIN  1000000ULL
+#define LV_TICK_CNTFRQ_MAX  1000000000ULL
+
+STATIC UINT64  mTickStart;  ///< 标定完成时刻的计数器读数（毫秒零点）
+STATIC UINT64  mTickFreq;   ///< 计数器频率（Hz），0 = 未标定
+
+/**
+  读一次节拍计数器（按架构选择 TSC / CNTPCT_EL0）。
+**/
+STATIC
+UINT64
+TickReadCounter (
+  VOID
+  )
+{
+#if defined (MDE_CPU_AARCH64)
+  return AArch64GetSystemCount ();
+#else
+  return AsmReadTsc ();
+#endif
+}
+
+/**
+  标定节拍源频率并记录毫秒零点。见文件头的数值边界推导。
+  必须在 lv_init() 与任何 LvglTickGetMs() 之前调用（LvglPortInit 第一步）。
+**/
+VOID
+LvglTickInit (
+  VOID
+  )
+{
+  UINT64  Count0;
+  UINT64  Count1;
+  UINT64  Delta;
+  UINT64  Freq;
+
+  Count0 = TickReadCounter ();
+  gBS->Stall (LV_TICK_CALIBRATION_US);
+  Count1 = TickReadCounter ();
+
+  //
+  // 64bit 单调计数器不回绕，减法直接成立。
+  // 频率 = 差值 * 1e6 / 窗口微秒数：先乘后除保精度，溢出余量见文件头。
+  //
+  Delta = Count1 - Count0;
+  Freq  = DivU64x32 (MultU64x32 (Delta, 1000000), LV_TICK_CALIBRATION_US);
+
+  if (Freq < LV_TICK_FREQ_SANITY_MIN) {
+    //
+    // Stall 失效（极端异常固件）：标定差值荒谬。按架构兜底一个非零频率，
+    // 保证 LvglTickGetMs 的除法永不为零——tick 速率不可靠但系统不崩。
+    //
+#if defined (MDE_CPU_AARCH64)
+    Freq = AArch64GetCounterFreq ();
+    if ((Freq < LV_TICK_CNTFRQ_MIN) || (Freq > LV_TICK_CNTFRQ_MAX)) {
+      Freq = 1000000;
+    }
+#else
+    Freq = 1000000;
+#endif
+  }
+
+  mTickFreq  = Freq;
+  mTickStart = TickReadCounter ();
+}
+
+/**
+  返回自 LvglTickInit() 起经过的毫秒数。
+  签名与 LVGL 的 lv_tick_get_cb_t（uint32_t (*)(void)）兼容，由
+  LvglPortInit() 在 lv_init() **之后**经 lv_tick_set_cb() 挂接
+  （lv_global_init 会 memzero 全局态，提前挂接会被清零、tick 冻结在 0）。
+  @return 毫秒数（UINT32 自然回绕，LVGL 侧按无符号差值安全处理）；
+          未标定时恒 0（绝不除零）。
+**/
+UINT32
+LvglTickGetMs (
+  VOID
+  )
+{
+  UINT64  Elapsed;
+  UINT32  FreqKhz;
+
+  if (mTickFreq == 0) {
+    // 未标定先被调用（契约违规/测试直调）：返回 0 而非除零崩溃。
+    return 0;
+  }
+
+  Elapsed = TickReadCounter () - mTickStart;
+  FreqKhz = (UINT32)DivU64x32 (mTickFreq, 1000);
+  if (FreqKhz == 0) {
+    // mTickFreq >= LV_TICK_FREQ_SANITY_MIN(1000) 保证不会走到这里；
+    // 防御性兜底（如未来放宽 sanity 下限），仍不除零。
+    FreqKhz = 1;
+  }
+
+  return (UINT32)DivU64x32 (Elapsed, FreqKhz);
+}
