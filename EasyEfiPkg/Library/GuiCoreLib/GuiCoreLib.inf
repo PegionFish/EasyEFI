@@ -1,0 +1,22 @@
+## GuiCoreLib — GUI 视图模型纯逻辑（S22；契约 Include/Contract/GuiView.h）
+## 不含任何 LVGL/固件依赖：可被 UEFI 应用与宿主测试同一份源码编译。
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = GuiCoreLib
+  FILE_GUID      = AA0D5BB1-E04E-441F-8760-C365A9708713
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = GuiCoreLib|UEFI_APPLICATION UEFI_DRIVER DXE_DRIVER
+
+[Sources]
+  GuiView.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EasyEfiPkg/EasyEfiPkg.dec
+
+[LibraryClasses]
+  EfiCompatLib
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD
