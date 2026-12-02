@@ -1,0 +1,50 @@
+# tests/expect/gui-x64.txt —— S22 LVGL 图形 GUI 冒烟期望（X64 / q35 TCG / std VGA）
+# 跑法: sudo bash scripts/qemu-gui-smoke.sh --arch x64 --timeout 420
+#       （X64 走 TCG，光引导约 2 分钟，默认 300s 常不够；--timeout 直接喂给 qemu-run.sh）
+# 重要：模式打在合并证据转录 $WORKDIR/gui-x64/evidence-x64.log 上（不是串口）。
+#       理由与判读规则见 docs/gui-verification.md（G1 行）；与 gui-aa64.txt 的差异只有：
+#       ① 帧缓冲是 std VGA 而非 ramfb；② 慢 → settle/超时更宽、脏区阈值更保守。
+
+# 0) 冒烟骨架 / 几何参数已记录（复现用）
+GUI-SMOKE arch=x64 scene=g1
+GUI-SMOKE geometry
+
+# 1) 引导阶段（串口仍有效的那段）
+BOOT-ASSERT name=bds_start ok=1
+BOOT-ASSERT name=shell_banner ok=1
+BOOT-ASSERT name=p3_mapped ok=1
+
+# 2) 三帧截图落盘且有真实分辨率（std VGA；qemu-run.sh --gui 显式 -vga std 保证单一显示设备）
+GUI-STATS label=menu1 file=.*w=[1-9][0-9]{2,} h=[1-9][0-9]{2,}
+GUI-STATS label=hover2 file=
+GUI-STATS label=after2 file=
+
+# 3) 菜单帧非全屏同色
+GUI-ASSERT id=g1-menu-nonuniform ok=1
+
+# 4) 中文渲染：带区有笔画（同 aa64 的告诫——像素只证「有墨」，最终确认看 g1-menu1.ppm）
+GUI-ASSERT id=g1-title-cjk ok=1
+
+# 5) 点击触发跳转：TCG 下子应用启动慢，脚本内已 wait:4000；阈值同 aa64
+GUI-ASSERT id=g1-click-action ok=1
+
+# 6) P3 日志交叉验证（点中了哪一项）
+LOG-ASSERT name=port_ready ok=1
+LOG-ASSERT name=gop_mode ok=1
+LOG-ASSERT name=launcher_start ok=1
+LOG-ASSERT name=exec_chain ok=1
+LOG-ASSERT name=fm_started ok=1
+
+# 7) 工具链健康
+GUI-EVIDENCE qmp=.*version=
+GUI-SUMMARY shots=[3-9]
+
+# ---- 只作证据、不进 PASS 门槛 ----
+# GUI-ASSERT id=g1-hover-dirty ok=1
+# LOG-ASSERT name=pointer_hit ok=1        # 埋点已在 GuiLvgl.c；镜像暂无 GuiDemo.efi（裁定 2），放开必红
+
+# ---- X64 专属待实测项（不达标先怀疑这些，而不是先改判据）----
+# * screendump 在 -display none + 单一 std VGA 下是否给出 GOP 帧（S18 的 launcher-x64.png
+#   用的是 -device VGA；若本组合拿不到帧，改 --extra "-device ramfb" 或回落 S18 组合实测）
+# * usb-mouse 的 REL 事件在 q35+xhci 下是否被 OVMF SimplePointer 认领（无 abs 通道 →
+#   qemu-mouse.py 走 home+rel 累加；若指针不动，先 query-input 看 handler 表）

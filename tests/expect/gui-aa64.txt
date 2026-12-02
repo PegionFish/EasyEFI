@@ -1,0 +1,57 @@
+# tests/expect/gui-aa64.txt —— S22 LVGL 图形 GUI 冒烟期望（AA64 / KVM / ramfb）
+# 跑法: sudo bash scripts/qemu-gui-smoke.sh --arch aa64
+#       （默认 --expect tests/expect/gui-aa64.txt；--expect 文件 = 每行一个 grep -E 模式，全命中=PASS）
+# 重要：这些模式打在 **合并证据转录** $WORKDIR/gui-aa64/evidence-aa64.log 上，
+#       不是打在串口日志上。GUI 是 GOP 自绘，图形模式下 ConOut 文本不再反映屏幕内容，
+#       「串口有字」不等于「屏幕对」——主判据=截屏像素统计，交叉判据=P3 上的 LogLib 埋点。
+#       语义与阈值来源见 docs/gui-verification.md（G1 行）。
+
+# 0) 冒烟骨架 / 几何参数已记录（复现用）
+GUI-SMOKE arch=aa64 scene=g1
+GUI-SMOKE geometry
+
+# 1) 引导阶段（串口仍有效的那段）：固件起 Boot + Shell 横幅 + 过了 ntfs map 标记
+BOOT-ASSERT name=bds_start ok=1
+BOOT-ASSERT name=shell_banner ok=1
+BOOT-ASSERT name=p3_mapped ok=1
+
+# 2) 三帧截图落盘且有真实分辨率（ramfb GOP；AA64 期望 1024x768 量级，待实测确认）
+GUI-STATS label=menu1 file=.*w=[1-9][0-9]{2,} h=[1-9][0-9]{2,}
+GUI-STATS label=hover2 file=
+GUI-STATS label=after2 file=
+
+# 3) 菜单帧非全屏同色（证明 LVGL 真的在自绘，而不是黑屏/文本残影）
+GUI-ASSERT id=g1-menu-nonuniform ok=1
+
+# 4) 中文渲染：标题/条目带区内有非背景笔画（ink>1.0%，容差 8）
+#    像素级只证明「该带有字形墨迹」；字体缺 CJK 字形时会渲染成空白/豆腐块，
+#    豆腐块同样有墨 → 本行必须与下面 P3 的 gop_mode/port_ready 联合判读，
+#    人工看 shots/g1-menu1.ppm 才算最终确认（G3 的判据，勿只看本行）。
+GUI-ASSERT id=g1-title-cjk ok=1
+
+# 5) 点击触发跳转：hover2 → after2 大面积脏区（阈值 0.5%）
+GUI-ASSERT id=g1-click-action ok=1
+
+# 6) P3 日志交叉验证（回答「点中的到底是哪一项」——像素给不出这个结论）
+LOG-ASSERT name=port_ready ok=1
+LOG-ASSERT name=gop_mode ok=1
+LOG-ASSERT name=launcher_start ok=1
+LOG-ASSERT name=exec_chain ok=1
+LOG-ASSERT name=fm_started ok=1
+
+# 7) 工具链本身健康（QMP 连通 + 形状探测 + 三张图）
+GUI-EVIDENCE qmp=.*version=
+GUI-SUMMARY shots=[3-9]
+
+# ---- 以下只作证据、不进 PASS 门槛（首版 LVGL 端口可能没有 hover 态）----
+# GUI-ASSERT id=g1-hover-dirty ok=1
+
+# ---- 埋点已就位、但仍不进 PASS 门槛 ----
+# 发射点：GuiDemo/GuiLvgl.c 的 "pointer hit page=%a x=%d y=%d rc=%r"（点空记 miss）。
+# 现在放开会让**当前镜像**判 FAIL —— 镜像里没有 GuiDemo.efi（boot/startup.nsh 按用户
+# 裁定暂缓，见 docs/lvgl-gui-design.md 裁定 2）。GUI 进镜像后删掉行首 # 即可。
+# LOG-ASSERT name=pointer_hit ok=1
+
+# ---- 已知会红的情形（诚实标注，勿改判据来凑绿）----
+# LOG-ASSERT name=any_log ok=0 → LogInit/P3 挂载失败，先按 AGENTS.md 的 ntfs-3g 路径排查
+# GUI-ASSERT id=g1-menu-nonuniform ok=0 + w/h 正常 → 帧缓冲有人但 LVGL 没画（GOP 被 TUI 占了）
