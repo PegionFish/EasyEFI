@@ -11,6 +11,9 @@
   T7  QEMU 退出后 mount P3 验证 .easyefi/logs/easyefi-N.log 埋点
 
 用法: sudo python3 qemu-itest.py --arch aa64 --image <img> [--timeout 240]
+                                 [--workdir /home/bob/etest]
+      S22 追加: --gui（挂鼠标+帧缓冲）/ --mouse-script <actions>
+                （T1 后交给 scripts/qemu-mouse.py 做指针注入与截屏像素断言）
 """
 import argparse, json, os, shutil, socket, subprocess, sys, time
 
@@ -50,6 +53,14 @@ class Qmp:
 
     def key(self, *qcodes):
         self.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in qcodes])
+
+    def close(self):
+        """释放 QMP 连接（QEMU 的 -qmp unix 同一时刻只接受一个客户端，
+        旁路工具如 qemu-mouse.py 要用时必须先 close()，之后再 Qmp() 重连）。"""
+        try:
+            self.s.close()
+        except OSError:
+            pass
 
     def quit(self):
         try:
@@ -103,7 +114,7 @@ def umount_p3(mnt):
             subprocess.run(["losetup", "-d", line.split(":")[0]], capture_output=True)
 
 # ---------- QEMU 参数（对齐 qemu-run.sh） ----------
-def qemu_args(arch, img, log, qmp_path, work):
+def qemu_args(arch, img, log, qmp_path, work, gui=False):
     if arch == "x64":
         fw = "/usr/share/edk2/ovmf"
         code, vars_ = f"{fw}/4M/OVMF_CODE_4M.fd", f"{fw}/4M/OVMF_VARS_4M.fd"
@@ -125,6 +136,20 @@ def qemu_args(arch, img, log, qmp_path, work):
                 "-m", "2G", "-accel", accel, "-bios", fwfile]
     dev = ["-device", "qemu-xhci", "-device", "usb-storage,drive=stick",
            "-device", "usb-kbd"]   # x64 q35 的 PS/2 OVMF 不驱动，统一走 USB 键盘
+    if gui:
+        # S22 GUI 场景（--gui / --mouse-script 隐含）：指针设备 + 可 screendump 的帧缓冲。
+        #   * usb-mouse 而不是 usb-tablet：QEMU 侧只有 tablet 才发 ABS，OVMF 侧
+        #     能认领绝对指针的前提未实测；qemu-mouse.py 探测到无 abs 通道时自动
+        #     退化为「home + 相对位移累加」，故单挂 usb-mouse 即可注入。
+        #   * 帧缓冲：arm virt 无默认 VGA（不挂则无 GOP，GUI 直接降级 TUI），挂
+        #     ramfb（S18 的 docs/screenshots/*.png 即此组合抓的）；x64 q35 默认即
+        #     std，这里显式声明保证**只有一个**显示设备。
+        #   * 沿用 -display none：QMP screendump 不依赖可见窗口。
+        dev += ["-device", "usb-mouse"]
+        if arch == "x64":
+            base += ["-vga", "std"]
+        else:
+            dev += ["-device", "ramfb"]
     return base + ["-drive", f"id=stick,file={img},format=raw,if=none"] + dev + \
         ["-serial", f"file:{log}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
          "-display", "none"]
@@ -141,6 +166,11 @@ def main():
     ap.add_argument("--image", required=True)
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--workdir", default="/tmp/easyefi-itest")
+    ap.add_argument("--gui", action="store_true",
+                    help="S22: 挂 usb-mouse + 可截屏帧缓冲（配合 --mouse-script 自动开启）")
+    ap.add_argument("--mouse-script", default=None,
+                    help="S22: T1 之后把该动作脚本交给 scripts/qemu-mouse.py 跑"
+                         "（指针注入 + screendump 像素断言），跑完再接回 T2..T6")
     a = ap.parse_args()
 
     work = a.workdir
@@ -151,6 +181,7 @@ def main():
     log = f"{work}/serial-{a.arch}.log"
     qmp_path = f"{work}/qmp-{a.arch}.sock"
     mnt = f"{work}/mnt"
+    gui = a.gui or bool(a.mouse_script)   # 有指针脚本就必须有帧缓冲/鼠标
 
     # 预置精简 launcher.json（1 个 probe 项 → FM=行2 / Editor=行3）
     dev = mount_p3(img, mnt)
@@ -160,7 +191,7 @@ def main():
     umount_p3(mnt)
 
     open(log, "w").close()
-    proc = subprocess.Popen(qemu_args(a.arch, img, log, qmp_path, work))
+    proc = subprocess.Popen(qemu_args(a.arch, img, log, qmp_path, work, gui))
     q = None
     off = 0
     try:
@@ -173,6 +204,19 @@ def main():
         if off < 0:
             raise RuntimeError("menu never rendered")
         time.sleep(8 if a.arch == "x64" else 2)   # X64 TCG 慢，等输入子系统就绪
+
+        # S22 GUI 钩子：把指针注入 + 截屏像素断言交给 qemu-mouse.py。
+        # QMP 是单客户端，必须先 close() 让出连接；脚本内若含 quit 则不再重连。
+        if a.mouse_script:
+            q.close()
+            tool = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "qemu-mouse.py")
+            r = subprocess.run([sys.executable, tool, "--qmp", qmp_path,
+                                "--script", a.mouse_script])
+            mark("G0 mouse-script", r.returncode == 0, f"rc={r.returncode}")
+            if proc.poll() is not None:          # 脚本里带了 quit：进程已退出
+                raise RuntimeError("mouse-script 结束后 QEMU 已退出（含 quit？）")
+            q = Qmp(qmp_path)
 
         # T2 ExecEfi → FileManager（Sel=0 probe → down=1 FM → ret）
         q.key("down"); time.sleep(1 if a.arch == "x64" else 0.5); q.key("ret")
