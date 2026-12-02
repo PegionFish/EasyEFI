@@ -116,7 +116,9 @@ sudo bash scripts/qemu-gui-smoke.sh --arch x64 --timeout 420       # X64 走 TCG
 
 ### 已核事实（读仓内文件得出）
 
-- `scripts/build-one.sh`（仓库版，`bash -n` 通过，**从未真跑过**）：架构名归一化
+- `scripts/build-one.sh`（仓库版，`bash -n` 通过；**真实 edk2 构建从未跑过**——2026-12-03 01:08
+  只在 `/tmp/fakeedk2/edksetup.sh` 这棵假树上干跑过参数归一化与预检分支，证据是
+  `Conf/.edksetup.log` 里那行 `fake edksetup --reconfig`）：架构名归一化
   （AA64/ARM64→AARCH64、X86_64/AMD64→X64）、工具链按架构取默认、`EASYEFI_WS`/`EDK2_DIR`
   可覆盖、`edksetup.sh --reconfig` 失败不再被静默吞掉、第 5 个参数起原样追加给 `build`。
   它**没有** `--record`，也不会写 `tests/expect/`。构建机上的 `~/EasyEFI/build-one.sh`
