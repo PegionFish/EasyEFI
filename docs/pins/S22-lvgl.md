@@ -103,4 +103,4 @@ EDK2 INF 不支持目录通配，311 个 .c 由脚本全量列出。若某版本
 5. 实机固件上 `AbsolutePointer`/`SimplePointer` 与 `SimpleTextInputEx` 的可用性分布。
 6. 服务器 QEMU 版本上 `-vga std` + QMP `screendump` 的组合是否可用（本机无法验证）。
 
-按序执行清单见 `docs/lvgl-gui-design.md` §8 与 `docs/gui-verification.md`。
+按序执行清单见 `docs/lvgl-gui-design.md` §9（服务器验证清单）与 `docs/gui-verification.md`。
