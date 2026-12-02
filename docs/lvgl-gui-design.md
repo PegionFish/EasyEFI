@@ -119,7 +119,7 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 
 ## 6. 键盘优先：键位表、焦点模型与回退策略
 
-本节对应的裁定已冻结进契约：`EasyEfiPkg/Include/Contract/GuiView.h` 的"键盘优先（S22 R6）"一节（原则与三条不变式 `GuiView.h:143-162`，输入归一化与动作位 `:164-228`，绑定表与审计 `:230-282`，焦点区 `:284-299`，打字直达 `:301-358`）。**本节以契约头为准**；`GuiView.c` 里三张键位表（`GuiViewKeysMenu/List/Editor`，extern 在 `GuiView.h:245-251`）与 `GuiViewTypeAhead*` 的定义由并行的 GuiCoreLib 流落地，GuiDemo 的接线同理，**写作时点盘上都还没有这些定义，本节描述的每一项行为都属"待宿主用例 + 待实机验证"，没有任何一条是跑出来的结论。**
+本节对应的裁定已冻结进契约：`EasyEfiPkg/Include/Contract/GuiView.h` 的"键盘优先（S22 R6）"一节（原则与三条不变式 `GuiView.h:143-162`，输入归一化与动作位 `:164-228`，绑定表与审计 `:230-282`，焦点区 `:284-299`，打字直达 `:301-358`）。**本节以契约头为准**；`GuiView.c` 里三张键位表（`GuiViewKeysMenu/List/Editor`，extern 在 `GuiView.h:245-251`）与 `GuiViewTypeAhead*` 的定义已落地（Menu 19 行 / List 23 行 / Editor 21 行），本节下面的表格就是按这三张表的 `KeyText`/`DescZh` 逐行对齐写的。**但"表在盘上"不等于"行为成立"：截至本次同步，这些表既没编译过也没跑过宿主单测、没上实机，本节描述的每一项行为仍属"待宿主用例 + 待实机验证"，没有任何一条是跑出来的结论。**
 
 ### 6.1 原则与不变式
 
@@ -153,6 +153,7 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 | 全部 | 0-9 | `GUI_KA_TYPE_NUMBER` | 序号直跳，**多位可连打**；单按 `0` = 第 10 项（§6.4） |
 | 全部 | a-z / A-Z | `GUI_KA_TYPE_LETTER` | 首字母前缀查找，同前缀连打轮转，大小写无关，跳过行号前缀（§6.4） |
 | 全部 | Backspace | `GUI_KA_TYPE_BACKSPACE` | 缩短 type-ahead 缓冲；缓冲为空时才落回该页的页面语义（`GuiView.h:196`） |
+| 全部 | Ctrl+U | `GUI_KA_TYPE_CLEAR` | 清空刚打的字符但**不退出**查找/过滤态；旧 `SimpleTextInput` 路径没有修饰键通道时，glue 把控制码 `0x15` 还原成 `u`+Ctrl，实在拿不到 Ctrl 就由 Esc 退化链第一级代劳（清缓冲再退） |
 | 全部 | F1（或 `?`） | `GUI_KA_HELP` | 帮助层，内容即本表（`GuiViewKeyHelpBuild()`，键盘可达的自解释） |
 | 全部 | Ctrl+Q | `GUI_KA_QUIT` | 显式退出；**裸 Q 不踩**，防在预览页误退（`GuiView.h:207`） |
 
@@ -160,18 +161,17 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 
 | 页面 | 键 | 语义（动作位） | 说明 |
 |---|---|---|---|
-| 菜单 | R | `GUI_KA_RELOAD` | 重读 `launcher.json`（`GuiView.h:201`） |
-| 菜单 | F5 | `GUI_KA_RELOAD` | 同上，给 F 键族用户一条退路 |
-| 菜单 | Y / N | `GUI_KA_CONFIRM_YES` / `CONFIRM_NO` | 高危条目二次确认；绑定应限定 `Zones = GUI_FZ_BIT(GUI_FZ_DIALOG)`，以免吃掉列表区的字母前缀查找 |
+| 菜单 | F2 | `GUI_KA_RELOAD` | 重读 `launcher.json`（`GuiView.h:201`）；**不再用裸 `R`**，也刻意不占 `F5`——F3–F8/F10 整段留给 FM/Editor 既有 TUI 绑定 |
+| 菜单 | Y / N | `GUI_KA_CONFIRM_YES` / `CONFIRM_NO` | 高危条目二次确认；`Zones = GUI_FZ_BIT(GUI_FZ_DIALOG)`，只在对话框区生效，因此不吃掉列表区的字母前缀查找——**这是全表唯一允许裸字母作命令的地方** |
 
 磁盘 / 文件管理器页（`GuiViewKeysList`，卷列表与文件浏览器共用一张表，`GuiView.h:248`）：
 
 | 页面 | 键 | 语义（动作位） | 说明 |
 |---|---|---|---|
-| FM | S | `GUI_KA_SORT_NEXT` | 循环排序键：名称 → 大小 → 时间 → 扩展名（顺序即 `GUI_FM_SORT` 枚举序，`GuiView.h:513-518`） |
-| FM | R | `GUI_KA_SORT_REVERSE` | 同键翻转升/降序（注意与菜单页的 R 不同义，§6.5 差异⑤） |
-| FM | F | `GUI_KA_FILTER` | 打开过滤输入（`GuiViewFmSetFilter()`，`GuiView.h:557-558`） |
-| FM | F5 | `GUI_KA_RELOAD` | 重扫目录 |
+| FM | F9 | `GUI_KA_SORT_NEXT` | 循环排序键：名称 → 大小 → 时间 → 扩展名（顺序即 `GUI_FM_SORT` 枚举序，`GuiView.h:513-518`） |
+| FM | Ctrl+F9 | `GUI_KA_SORT_REVERSE` | 翻转升/降序；**不再有裸 `R`**（`R` 与菜单页重读撞名），无 `TextInputEx` 修饰键通道时改按工具栏排序按钮 |
+| FM | `/` | `GUI_KA_FILTER` | 输入过滤关键字（`GuiViewFmSetFilter()`，`GuiView.h:557-558`）；标点做命令键是安全的——`GUI_KEY_CLASS_LETTER_CH='a'` 的区间只覆盖字母，不含标点 |
+| FM | F2 | `GUI_KA_RELOAD` | 重扫目录 |
 | FM | ← / →（HEADER 区） | `GUI_KA_MOVE_LEFT` / `RIGHT` | 焦点在 HEADER 区时用于卷切换条 / 面包屑选择，Enter 跳转 |
 
 文本预览页（`GuiViewKeysEditor`）：
@@ -181,12 +181,18 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 | 预览 | ↑ ↓ ← → | `MOVE_UP/DOWN/LEFT/RIGHT` | 移光标；← → 兼做水平滚动（`GUI_KA_MOVE_LEFT` 注释，`GuiView.h:184`；水平滚动起点 `ColStart`，`:582`） |
 | 预览 | 0-9 | `GUI_KA_TYPE_NUMBER` | 跳第 N 行（序号即行号，§6.4 数字模式） |
 | 预览 | a-z | `GUI_KA_TYPE_LETTER` | 跳到以此字母开头的行 |
-| 预览 | F | `GUI_KA_FILTER` | 查找（复用"打开输入"这个动作位，`GuiView.h:200`；查找串与命中数见 `FindText`/`FindCount`，`:587-589`） |
-| 预览 | N | `GUI_KA_VIEW_NEXT` | 下一个命中（`GUI_KA_VIEW_NEXT` 的注释同时覆盖"同屏多视图切换"，`GuiView.h:205`） |
-| 预览 | Shift+N | `GUI_KA_VIEW_PREV` | 上一个命中 |
+| 预览 | `/` | `GUI_KA_FILTER` | 查找（复用"打开输入"这个动作位，`GuiView.h:200`；查找串与命中数见 `FindText`/`FindCount`，`:587-589`） |
+| 预览 | F9 | `GUI_KA_VIEW_NEXT` | 下一个命中（`GUI_KA_VIEW_NEXT` 的注释同时覆盖"同屏多视图切换"，`GuiView.h:205`） |
+| 预览 | Ctrl+F9 | `GUI_KA_VIEW_PREV` | 上一个命中 |
 | 预览 | Enter | `GUI_KA_ACTIVATE` | 执行源文件（`.efi`/`.nsh`），**必须走 Y/N 二次确认** |
 
-命令字母与 type-to-jump 抢同一批字母键，这是本节最需要说清的代价：`GuiViewKeyLookup()` 按**表序取第一条匹配项**（"同键多义时表序即优先级"，`GuiView.h:262-269`）。因此菜单页的 `R`、FM 页的 `S`/`R`/`F`、预览页的 `F`/`N` 会挡住以这些字母开头的行的前缀查找。裁决方式固定为"命令字母优先，且用 `Zones` 收窄"（Y/N 只在 DIALOG 区生效就不吃列表区的 y/n）；代价是每页存在若干"不能用作首字母"的字母，**所以 F1 帮助层必须完整列出保留字母**——它是同源渲染的，这条自动成立，评审时只需确认没有页面在表格外私加命令字母。
+命令键与 type-to-jump 抢同一批键位，这是本节最需要说清的代价，也是最终分配的根据。`GuiViewKeyLookup()` 做两遍匹配（`GuiView.h:262-269` 的"同键多义时表序即优先级"降级为防御性冗余）：**第一遍只比精确绑定行，第二遍才比 `0-9` / `a-z` 两个区间行**。落地后的硬性分配只有三类命令键：
+
+1. **F1 / F2 / F9**——F1 帮助、F2 重读或重扫、F9 循环前进（FM 换排序键 / 预览换下一个命中）；
+2. **Ctrl+Q / Ctrl+F9 / Ctrl+U**——退出、循环后退、清空输入；
+3. **标点 `/` 与 `?`**——过滤/查找、帮助别名。标点是白拿的：字母区间行只覆盖 `a-z`/`A-Z`，标点天然落在 type-to-jump 之外。
+
+**裸 a-z/0-9 一律留给直跳，页面命令不再占任何裸字母**（早期草案的 `R`/`S`/`F`/`N` 分配已废）。唯一例外是 `Y`/`N`，且只在 `GUI_FZ_DIALOG` 区生效，所以列表区的字母前缀查找不受影响。另一条冻结：**F3–F8、F10 整段留给 FM/Editor 已有的 TUI 绑定**（FM `F3` hex / `F4` edit / `F5` copy / `F6` ren / `F7` new / `F8` del / `F10` quit；Editor `F2` Save / `F3` Find / `F4` Prev / `F5` SaveAs / `F6` Goto / `F7` Undo / `F10` Quit），GUI 侧不与之抢义；`F2` 在 Editor 是"保存"、在 GUI 预览页是"重扫"，属不同页面的不同表，允许——但**同一张表内绝不允许同一键位两种含义**。剩下的收益是：既然不抢字母，每页都不存在"不能用作首字母"的字母，F1 帮助层（同源渲染）自然完整。
 
 ### 6.3 焦点模型
 
@@ -207,7 +213,7 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 - LVGL 侧的对齐（v9.2.2 实测源码，非文档摘录）：键盘是 `LV_INDEV_TYPE_KEYPAD` indev，必须绑 group 才派发按键（`Library/LvglInputLib/InputKeyboard.c:379-383`，group 由 `LvglInputGetKbdGroup()` 暴露，`Include/Contract/LvglInput.h:147`）；LVGL 的 `LV_KEY_NEXT` 就是 `'\t'`（`third_party/lvgl/src/core/lv_group.h:34`），本仓把 Tab / Shift+Tab 映射为 `LV_KEY_NEXT` / `LV_KEY_PREV`（`InputKeyboard.c:142-143`）；`lv_group_create()` 的 `wrap` 默认为 1（`lv_group.c:68`，可 `lv_group_set_wrap()` 关，`:336`），`lv_group_focus_next/prev()`（`:256`/`:267`）经 `focus_next_core()` 环绕并跳过 `LV_STATE_DISABLED` 与隐藏对象（`:471`、`:481`）——**与契约的 Tab 环绕、灰显跳过语义天然一致**，不需要额外补偿。
 - **对齐方式必须二选一，不能两边各转各的**：(a) 每个焦点区只放一个"代表对象"进 group，LVGL 的 next/prev 即区切换；(b) 表格把 Tab 解析成 `GUI_KA_FOCUS_NEXT` 后由 core 用 `GuiViewFocusMove()` 决定落点，再 `lv_group_focus_obj()` 摆位。若既让 LVGL 自己转 group、又让 core 转焦点区，一次 Tab 会跳两格。这是首版最容易踩的坑，评审时按 §6.8 第 2 条查。
 - **坑 1（必须过滤指针类型）**：LVGL 在键盘 ENTER 落下时会**模拟一次** `LV_EVENT_PRESSED`（`third_party/lvgl/src/indev/lv_indev.c:777-783`），抬起时再补 `LV_EVENT_RELEASED` / `LV_EVENT_SHORT_CLICKED` / `LV_EVENT_CLICKED`（`:850-858`）；ESC 同理会派发 `LV_EVENT_CANCEL`（`:791`）。因此挂在 `LV_EVENT_CLICKED` 上的"点行"回调若不做类型过滤，**回车 = 执行两遍**。正确做法是指针回调开头按 `lv_indev_get_type() == LV_INDEV_TYPE_POINTER` 收口（`lv_indev_get_type()` 在 `lv_indev.c:328`，类型枚举 `lv_indev.h:32-35`）；GuiDemo 侧的落点在 `Application/GuiDemo/GuiLvgl.c:435`（该流正在并行改，行号会漂，判定式不变）。
-- **坑 2（修饰键不是白来的）**：Ctrl/Shift 只在 `EFI_SIMPLE_TEXT_INPUT_EX` 路径可得，兜底的 `SimpleTextInput` 路径恒 0（`Include/Contract/LvglInput.h:70-73`；`InputKeyboard.c:101-102` 记录 Shift+Tab 因此退化为 Tab）。所以：`Ctrl+Q`、`Shift+Tab`、`Shift+N`、`Ctrl+↑/↓` **都必须有裸键退路**（`Esc` 逐级退化退页、Tab 单向环绕、字母前缀轮转代替 Shift+N、Home/End 代替 Ctrl+↑↓）。键位表落地时若发现某动作只有组合键入口，按违约处理。
+- **坑 2（修饰键不是白来的）**：Ctrl/Shift 只在 `EFI_SIMPLE_TEXT_INPUT_EX` 路径可得，兜底的 `SimpleTextInput` 路径恒 0（`Include/Contract/LvglInput.h:70-73`；`InputKeyboard.c:101-102` 记录 Shift+Tab 因此退化为 Tab）。所以：`Ctrl+Q`、`Shift+Tab`、`Ctrl+F9`、`Ctrl+U`、`Ctrl+↑/↓` **都必须有裸键退路**（`Esc` 逐级退化——第一级先清 type-ahead 缓冲再退页、Tab 单向环绕、F9 本身是循环的所以连按即等价于反向、Home/End 代替 Ctrl+↑↓、工具栏按钮代替 Ctrl+Q/Ctrl+F9）。另一条兜底通道：旧路径的 `Ctrl+U` 会以控制码 `0x15` 到达，glue（`GuiDemo/GuiLvgl.c` 的 `MapKeyIn`）负责把它还原成 `u`+`GUI_MOD_CTRL`；代价是 `0x02/0x03/0x0B`（Ctrl+C/B/K）与 `LV_KEY_HOME/END/PREV` 撞码，这三个组合当前无绑定。键位表落地时若发现某动作只有组合键入口，按违约处理。
 
 ### 6.4 type-to-jump 算法（打字直达）
 
@@ -259,13 +265,13 @@ TUI 侧的键位事实来源（逐个核到代码，非推测）：扫描码 `In
 | 帮助 | 菜单页 `?` 进帮助（`LauncherCore.c:656-659`，帮助页键位条 `:995`）；**TUI 没有 F1** | F1 或 `?` | 兼容（`?` 沿用；F1 是**新增**） |
 | 退出程序 | 菜单 `s`/`S`/`q`/`Q` = 退到 Shell（`LauncherCore.c:648-651`）；FM `F10`（`FmCore.c:779-781`）；Editor `F10`/Esc（`EditorCore.c:452-459`） | `Ctrl+Q` + Esc 退化 + 工具条退出项 | 近似（差异④：TUI 裸 q 即退，GUI 刻意不踩裸 q） |
 | 高危二次确认 | Y/N，Enter = 默认项，ESC = 取消（`TuiWidget.c:303-322`；`LauncherCore.c:666-675`，键位条 `:903`） | Y/N（DIALOG 区）+ Enter/Esc | 是（刻意保持一致，学一次两边通用） |
-| 菜单重读配置 | 菜单 `R`（`LauncherCore.c:652-655`） | 菜单 R / F5 | 是 |
+| 菜单重读配置 | 菜单 `R`（`LauncherCore.c:652-655`） | 菜单 `F2` | 等价，键不同（GUI 不占裸字母） |
 | FM 卷切换 | FM `v` 开卷列表（`FmCore.c:682-687`）；卷列表页 `R` 重扫（`:614-626`） | HEADER 区 ← → + Enter；或 `GUI_KA_VIEW_NEXT`（下一个卷） | 等价但路径不同 |
 | FM 预览/十六进制 | FM `F3` 切 hex（`FmCore.c:727-729`） | `GUI_KA_VIEW_NEXT`（预览 ↔ 原始） | 等价 |
 | FM 调编辑器 | FM `F4`（`FmCore.c:730-749`） | FM 页选中文件 → 预览页 Enter | 等价（键盘可达，无需组合键） |
 | FM 复制/改名/新建/删除 | FM `F5`/`F6`/`F7`/`F8`（`FmCore.c:750-778`） | 首版键位表未收录（写操作仍由 TUI FM 承担） | **不在首版 GUI 键位表内**，见差异⑦ |
 | Editor 保存/另存/转跳/撤销 | `F2`/`F5`/`F6`/`F7`（`EditorCore.c:409-451`） | 首版预览页为只读 + Enter 执行源文件 | 同上 |
-| Editor 查找 / 下一命中 / 上一命中 | `F3` / `F3`+Enter / `F4`（`EditorCore.c:419-427`） | `F` / `N` / `Shift+N` | 等价，键不同（差异⑦） |
+| Editor 查找 / 下一命中 / 上一命中 | `F3` / `F3`+Enter / `F4`（`EditorCore.c:419-427`） | `/` / `F9` / `Ctrl+F9` | 等价，键不同（差异⑦） |
 
 TUI 各页底部键位条原文（评审时和 GUI 键位条逐条对照，别凭印象）：菜单 `"Up/Dn/1-9:Select Enter:Run S:Shell R:Reload ?:Help"`（`LauncherCore.c:862`）、确认 `"Y:Yes  N/ESC/Enter:Cancel (default N)"`（`:903`）、启动项 `"Up/Dn/1-9:Select Enter:Boot ESC:Back"`（`:933`）、FM `"F3:hex F4:edit F5:copy F6:ren F7:new F8:del V:vol S:search R:refresh F10:quit"`（`FmCore.c:994`）、Editor `"F2 Save F3 Find F4 Prev F5 SaveAs F6 Goto F7 Undo F10 Quit"`（`EditorCore.c:764`）。
 
@@ -275,7 +281,7 @@ TUI 各页底部键位条原文（评审时和 GUI 键位条逐条对照，别�
 2. **整页落点**：TUI PgDn = `Selected + VisibleRows` 再扫非灰显（`TuiWidget.c:184-188`）；GUI `GuiViewPageBy()` = 选中同步到**本页首/末行**（`GuiView.h:140-141`）。连续翻页时两者会分叉（TUI 可能停在半页）。属可接受差异，翻页后位置由 `GuiViewScrollTo()` 保证可见。
 3. **越界数字**：TUI 忽略（保持原选中，`TuiWidget.c:203`）；GUI 钳到末行（`GuiView.h:334`）。
 4. **Esc 的退化层数**：TUI 菜单页 Esc 直接退到 Shell（`LauncherCore.c:639`，误按即走）；GUI Esc 是模态 → 上级 → 退出三段（`GuiView.h:191`）。GUI 更保守，不会因一次 Esc 丢会话。
-5. **同名命令字母跨页不同义**：菜单页 `R` = 重读，FM 页 `R` = 翻转升降序；菜单页/FM 页的 `S` 也不同义（TUI FM 的 `s` 是搜索，`FmCore.c:688-694`）。这是"表驱动 + 每页一张表"的必然结果，靠键位条与帮助层同源消解，**不允许**在同一页里给同一字母两种含义。
+5. **同键跨页不同义**：收敛后不再有"命令字母"，跨页歧义只落在 F 键上——`F2` 在菜单页 = 重读 `launcher.json`、在 FM 页 = 重扫目录；`F9` 在 FM 页 = 循环排序键、在预览页 = 下一个命中。这是"表驱动 + 每页一张表"的必然结果，靠键位条与帮助层同源消解，**不允许**在同一张表里给同一键位两种含义（评审时逐表扫一遍 `Scan`/`Ch`+`Mods` 有无重复即可）。另外 TUI 的 `s` 是搜索（`FmCore.c:688-694`），GUI 的过滤入口换成了 `/`，别再拿裸字母对号入座。
 6. **type-to-jump vs type-to-filter**：FM 的 TUI 键入是收窄列表（`FmCore.c:715-725`），GUI 的 a-z 是移动选中（列表不变）。降级回 TUI 时"打字后行数会变"是唯一需要重学的一点。
 7. **写操作键族不进首版 GUI 表**：TUI 的 F5/F6/F7/F8（复制/改名/新建/删除）与 Editor 的 F2/F5/F7（保存/另存/撤销）在 GUI 侧还没有动作位（`GUI_KEY_ACTION` 里没有 COPY/RENAME/DELETE/SAVE，`GuiView.h:179-209`）。首版 GUI 定位为**只读 + 执行**；若要把写操作搬上来，必须先扩契约动作位（走契约变更），不能在 glue 里私接。
 8. **扫描码名字**：契约用 `SCAN_PGUP`/`SCAN_PGDN`（`TuiInput.h:36-40`），MdePkg 用 `SCAN_PAGE_UP`/`SCAN_PAGE_DOWN`，`InputKeyboard.c:122-123` 取的是后者；两条注释解释了让位方式（`TuiInput.c:11-15`）。值同为 0x09/0x0A，不影响用户，但写键位表时别拼错。
@@ -293,7 +299,7 @@ TUI 各页底部键位条原文（评审时和 GUI 键位条逐条对照，别�
 | 双击执行 | 否 | `Enter` 一次即执行；契约规定 Enter 与单击同一条路径（`:190`） |
 | 点行间隙"什么都不发生" | 否（防误触设计） | 无需等价：键盘侧 ↑↓ 本就只在行上移动；`GuiViewHitTestList()` 把行间隙判为未命中（余数 ≥ `RowHeight` 时故意不命中，`GuiView.h:122-132`，间隙常量 `GUI_ROW_GAP=8` `:53`） |
 | 点面包屑跳到某层 | 是（该功能本身必需，指针只是入口之一） | `Tab` 到 `GUI_FZ_HEADER` → `←`/`→` 选段 → `Enter` 跳转（`GuiView.h:214`） |
-| 点工具条按钮（排序/过滤/上一级） | 同上 | `Tab` 到 `GUI_FZ_TOOLBAR` → `←`/`→` → `Enter`；或直接用页面上的命令键 `S`/`R`/`F`/`Backspace` |
+| 点工具条按钮（排序/过滤/上一级） | 同上 | `Tab` 到 `GUI_FZ_TOOLBAR` → `←`/`→` → `Enter`；或直接用页面上的命令键 `F9`/`Ctrl+F9`/`/`/`F2`——拿不到修饰键时，工具栏按钮就是 `Ctrl+F9` 的正牌退路 |
 | 点灰显条目看原因 | 同上 | ↑↓ 停在灰显行时副标题就是灰显原因（`GUI_MENU_ROW.Sub`，`GuiView.h:408`）；灰显行在键位层同样"选中不变"（`GuiViewMenuSelect()` 返回 `EFI_ACCESS_DENIED`，`:450-451`） |
 | 拖拽选择文本 / 框选 | 否（首版不做） | 动作位表里没有选择/剪贴语义（`GuiView.h:179-209`）→ **首版 GUI 是只读预览**，任何"只有拖拽才能完成"的动作都属违约（连动作位都不存在，`GuiViewKeyAudit()` 抓不到它，所以靠评审） |
 
@@ -310,7 +316,7 @@ TUI 各页底部键位条原文（评审时和 GUI 键位条逐条对照，别�
 | GUI 起不来 | `LvglPortInit() != EFI_SUCCESS` 或 `LvglPortDisplayReady()` 为假（无 GOP / 像素格式不认 / display 建立失败 / 两级缓冲都分配失败）——判据同 §5 | 顺序拆 GUI（`LvglInputDeinit()` → `LvglPortDeinit()`，时序锁在 `Contract/LvglPort.h` 头注释）→ `TuiInvalidate()`（`Include/Contract/TuiScreen.h:22`，S19 契约；漏调会把差分重绘当成已画过）→ 原样回 TUI，模式选择仍是 S19 的可读优先 | `GuiViewDegradedText(Reason, Out, Cap)`（`GuiView.h:666-670`）："图形界面不可用，已回到文本界面（原因：\<Reason\>）"；TUI 侧复用同一句 |
 | 键盘探测失败（`KeyboardAvailable = FALSE`） | `GUI_STATUS_SOURCE.KeyboardAvailable`（`GuiView.h:635`） | **不回退**：指针仍必须能走完全部功能（§6.2 的每条键位都有 `GuiViewHitTest*` 对应入口，且 `ACTIVATE` 与同一条代码路径共享，`:190`）。状态栏必须明说少了什么 | 契约的 `GuiViewStatusBuild()` 现在只把 `Degraded` 置真（实现 `Library/GuiCoreLib/GuiView.c:1614-1616`），**没有对应文案**，`GUI_STATUS_VIEW` 也只有 `MouseText` 没有 `KeyboardText`（`GuiView.h:642-651`）→ 需 GuiCoreLib 流补一条与"鼠标: 不可用（用 ↑ / ↓ / Enter）"（`GuiView.h:657`、`GuiView.c:1609`）对称的话，建议：`键盘: 不可用（请用鼠标点击）` |
 | 无鼠标（`MouseAvailable = FALSE`） | `LvglMouseAvailable()`（`Contract/LvglInput.h:133`；GuiDemo 已在 `Application/GuiDemo/UefiMain.c:535` 喂给状态栏） | 不回退；LvglInputLib 本身会把方向键升级为焦点导航（契约声明 `Contract/LvglInput.h:50-51`），键位表覆盖全部动作 | 已有：`鼠标: 不可用（用 ↑ / ↓ / Enter）`（`GuiView.c:1609`） |
-| 无修饰键（只有 `SimpleTextInput`） | `LvglKbdGetModifiers()` 恒 0（`Contract/LvglInput.h:70-73`） | 不回退；`Ctrl+Q`/`Shift+Tab`/`Shift+N` 走 §6.3 坑 2 的裸键退路 | 待裁定（建议走 `GUI_STATUS_SOURCE.Extra` 借指针字段，由 `GuiViewStatusBuild()` 拼进 `Line`，`GuiView.h:632`） |
+| 无修饰键（只有 `SimpleTextInput`） | `LvglKbdGetModifiers()` 恒 0（`Contract/LvglInput.h:70-73`） | 不回退；`Ctrl+Q`/`Shift+Tab`/`Ctrl+F9`/`Ctrl+U` 走 §6.3 坑 2 的裸键退路 | 待裁定（建议走 `GUI_STATUS_SOURCE.Extra` 借指针字段，由 `GuiViewStatusBuild()` 拼进 `Line`，`GuiView.h:632`） |
 | 中文显示降级 | `GUI_FONT_ASCII_ONLY`（`GuiView.h:622-627`） | 不回退；键位条与帮助层刻意用 ASCII 键名 + 中文说明，中文丢失时**键名仍可读**，这是"帮助层同源"在降级下的附带收益 | 已有：`字体: 仅 ASCII（中文无法显示）`（`GuiView.c:1593`） |
 
 `GuiDemo/UefiMain.c:536` 现在把 `Init.KeyboardAvailable` 写死 `TRUE`——键盘探测本身由 LvglInputLib 的 init 决策点决定（`Contract/LvglInput.h:46-51`：外设缺失只告警、仍返回 `EFI_SUCCESS`），所以 GUI 侧要真正知道键盘在不在，得由输入层补一个查询接口。**该接口在当前契约里没有**（`LvglInput.h` 只有 `LvglMouseAvailable()`），属需提的契约变更，不要凭 `Init.KeyboardAvailable = TRUE` 就认为降级文案已生效。
