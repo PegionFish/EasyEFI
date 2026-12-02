@@ -27,6 +27,19 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 
 ---
 
+## 0.5 协作约定（2026-12-03 起长期有效：小步提交）
+
+1. **一个 commit 只做一件事**，完成且自洽就提交，不攒大提交；目标是任何一步都能单独回滚。
+2. **提交前该步校验通过**。Windows 开发机没有 C 编译器、没有 python，因此本地能做的校验只有 `bash -n`、`node --check`（经 node-repl）和静态一致性 grep（契约声明↔定义、INF `[Sources]`↔磁盘文件、元文件无 UTF-8 BOM）。**真正的编译/单测由 Fedora 构建机补做**（`bash scripts/build-module.sh <inf> <ARCH>`、`( cd <模块> && make -f host.mk test )`）。commit message 必须写清"已校验/未校验"，**不得声称编译通过或测试全绿**。
+3. message 格式：`pkg/module: 做了什么、为什么`。
+4. 仓库已是 git（分支 `main`）。`.gitignore` 已排除构建产物与二进制：`Build/`、`*.img`、`third_party/fonts/*.otf|ttf|ttc`（上游字体经 `third_party/fonts/fetch.sh` 按需拉）、`third_party/lvgl/src`（上游 LVGL 经 `third_party/lvgl/fetch.sh` 拉，只入库脚本与 pin）、`AGENTS.md`（本地协作上下文，含内网信息，永不入库）、`.psacowork/`。
+5. 失败尝试不硬提：用 `git revert` 或特性分支；未验证的占位改动单独成 commit，便于精确回滚。
+6. 阶段性回报附 commit 摘要（前 7 位 + 标题）。**Windows 侧的恒脏文件**：8 个 `*.sh` / `*.command` / `fetch.sh` 会因 NTFS 无执行位显示 `mode change 100755 => 100644`，属本地假象，**不得提交**（提交会让构建机丢执行位）——`git add` 一律点名路径，禁止 `git add -A` / `git add .`。
+7. 沿用既有裁定：**只本地 commit，不 push**。
+8. **开发任务拆成多个 subagent 并发执行**（提效）。每批开工前先切成互不依赖的工作单元（按模块/目录），并明确**文件所有权**：禁止两个 agent 同时改同一文件 / 同一 INF / 同一 `module.dsc.inc`。`EasyEfiPkg/EasyEfiPkg.dsc`、`scripts/integrate.sh`、`boot/startup.nsh` 为 **leader 独占**，子任务只提需求不直接改。共享接口先定契约（`Include/Contract/*.h`）再并行；子任务互不等待，靠契约与文档对齐，真有串行依赖的单独排后。汇合后逐块验证、逐块 commit；回报时说明拆分方式、并行路数、各自产出与 commit 摘要。
+
+---
+
 ## 1. 当前状态（哪些已验证、哪些没有）
 
 ### 已修复 + 已验证（QEMU 双架构 + 宿主单测）
