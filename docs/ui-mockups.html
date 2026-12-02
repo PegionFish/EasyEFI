@@ -1,0 +1,1856 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EasyEFI LVGL GUI 风格选型原型</title>
+<!--
+  ============================================================================
+  EasyEFI LVGL 图形界面 · 风格选型评审原型（单文件 / 零外部依赖 / 可离线打开）
+
+  用途：在真正写 LVGL 皮肤之前，用浏览器对比 4 个候选风格，直接回答三个问题：
+        (1) 首版做哪个风格？  (2) 需要烘哪几档字号？  (3) 4K 屏怎么办？
+
+  诚实性约束（不画 LVGL v9.2.2 实现不出来的东西）：
+    - 不使用背景模糊 / 玻璃拟态（LVGL v9.2 无 backdrop 模糊，只有 bg_opa 半透明纯色）。
+    - 不使用自动 DPI：控制条的「缩放档位」是显式档，正是为了把「LVGL 没有自动 DPI」这个
+      后果可视化 —— 同一份像素设计放到 3840x2160 上就是同样大小，只会被摊在屏幕一角。
+    - 字号只允许烘焙档位：本页只出现 16 / 24 / 32 三档；1.5x/2x 档所需的换算代价在评估面板量化。
+    - 圆角 / 边框 / 半透明纯色 / 两色线性渐变：LVGL 原生可做，允许出现在原型里。
+    - 阴影：允许出现但已在评估面板标为软渲染开销项（C/D 刻意不用或降级为边框）。
+    - 图标：需要额外烘焙资源，属成本项；D 风格首版用纯文字方块占位（本页即如此实现）。
+
+  实机经验出处（本仓库 docs/，非虚构）：
+    - docs/integration-findings.md C2：GraphicsConsoleDxe 画到 (Rows-1, Cols-1) 会触发整屏上滚
+      且无法稳定恢复；行末写入立即内部 CRLF，光标跑到下一行首列。
+      → 风格 B「高亮条整行但不铺满整行」即源于此，见 CSS 中 .b-row[aria-selected] 上方注释。
+    - EasyEfiPkg/Include/Contract/TuiTheme.h：属性字节须 <= 0x7F，背景只能用非 light 色
+      （S08 实证 LIGHTCYAN 背景 0xB0 含 bit7 → 选中行高亮不输出，改用 CYAN 0x30）。
+      → 风格 B 的高亮条底色取青 #00e0e0 而非浅青，语义与 TUI 对齐。
+    - docs/design.md 5.5：状态栏格式与底部键位条文案，取自 LauncherCore.c DrawKeybar / DrawStatusBar。
+    - config/launcher.example.json：工作项与 danger 标记；AGENTS.md：ESP 分区各 64 MiB
+      → 字体烘焙体积是真实预算约束，见评估面板「放置位置的硬约束」。
+
+  以下条目已在本仓库 vendored 源码里逐条核对（third_party/lvgl = v9.2.2，见 lv_version.h）：
+    - 无背景模糊：全仓 grep "blur" 只命中 box-shadow 的高斯核
+      （src/draw/sw/lv_draw_sw_box_shadow.c 的 shadow_blur_corner），没有 backdrop 模糊原语。
+      → 「毛玻璃」类设计稿一律视为不可实现。
+    - 阴影确实存在且默认不缓存：LV_STYLE_SHADOW_WIDTH/OPA/SPREAD 在 src/misc/lv_style.h:258 起；
+      lv_conf_template.h 里 LV_DRAW_SW_SHADOW_CACHE_SIZE = 0，即每个阴影每帧重算模糊核（缓存要
+      付出 size^2 的 RAM）。→ 阴影 = 明确的软渲染开销项，不是免费属性。
+    - 悬停 / 渐变是原生能力：LV_STATE_HOVERED（src/core/lv_obj.h:52）、LV_STYLE_BG_GRAD
+      （src/misc/lv_style.h:233，两色线性）。→ 原型里的 hover 高亮与渐变条可直接落地。
+    - 键盘导航是原生能力：lv_group_focus_next / lv_group_set_wrap（src/core/lv_group.h）。
+    - 没有滚轮事件：lv_indev_data_t 只有 point / key / btn_id / enc_diff / state
+      （src/indev/lv_indev.h:52-57），LVGL 的 POINTER indev 滚动靠按住拖动
+      （lv_indev_set_scroll_limit / scroll_throw）。UEFI AbsolutePointer 同样无滚轮字段。
+      → 本页文件管理的「滚轮」只是浏览器演示，实机要用拖动 + 键盘。
+    - 本仓库 lv_conf 现状（EasyEfiPkg/Library/LvglLib/lv_conf.h）：LV_COLOR_DEPTH 32、
+      LV_FONT_SIMSUN_16_CJK 1、LV_USE_TINY_TTF 1、LV_USE_FREETYPE 0、LV_USE_LODEPNG 0。
+      → 运行时 TTF 已开，PNG 解码未开：图标走 C 数组烘焙是当下的现实路径。
+    - 光标已有实现，不需要新资源：EasyEfiPkg/Library/LvglInputLib/CursorArrow.c 自带
+      24x24 ARGB8888 手写掩码挂 lv_indev_set_cursor()，热区固定在图像左上角像素 (0,0)
+      （LVGL 每帧把光标左上角钉在指针坐标）。→ 本页自定义光标即按该约束画（箭尖在左上角）。
+
+  与本仓库既有决策的一致性（docs/lvgl-gui-design.md）：
+    - D10 中文：默认烘焙位图（16 + 24 两档覆盖常用字），P3 上的 TTF 作可选增强，最差退回
+      LVGL 自带 simsun_16_cjk（字集有限）并显式提示降级。本页字号档位与体积算式与该条一致。
+    - D12 DPI/缩放：按 GOP 分辨率选离散档 1x / 1.5x / 2x，字号与间距同倍放大，布局常量集中在
+      GuiView.h。控制条的「缩放档位」就是这条的可视化版本。
+    → 因此本页不是另起炉灶，而是把 D10/D12 与 GuiView.h 的常量搬到屏幕上评审；
+      若评审改了主意（例如首版要上 32px 档），要同步改的是这两处，而不只是皮肤。
+  ============================================================================
+-->
+<style>
+/* ==========================================================================
+   0. 评审外壳（页面自身）——刻意简单，不参与风格选型
+   ========================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#101216;color:#dfe3ea;
+  font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",
+             "Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
+  font-size:14px;line-height:1.55}
+code,.mono{font-family:"Cascadia Mono",Consolas,"Sarasa Mono SC","Noto Sans Mono CJK SC",monospace}
+h1,h2,h3,h4{margin:0;font-weight:600}
+.wrap{max-width:1760px;margin:0 auto;padding:14px 18px 44px}
+
+/* ---------- 顶部控制条 ---------- */
+.top{position:sticky;top:0;z-index:40;background:#171a20;border-bottom:1px solid #2b3038;padding:10px 18px}
+.top-in{max-width:1760px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px 22px;align-items:flex-end}
+.brand{display:flex;flex-direction:column;gap:2px;min-width:180px}
+.brand b{font-size:15px}
+.brand span{color:#8b94a3;font-size:11.5px}
+.grp{display:flex;flex-direction:column;gap:5px}
+.grp>.gl{color:#8b94a3;font-size:11px}
+.seg{display:flex;border:1px solid #343b46;border-radius:6px;overflow:hidden;background:#12151a}
+.seg button{appearance:none;border:0;background:transparent;color:#b9c2cf;font:inherit;font-size:13px;
+  padding:6px 11px;cursor:pointer;border-right:1px solid #2a3038}
+.seg button:last-child{border-right:0}
+.seg button:hover{background:#1d222a;color:#e9edf3}
+.seg button[aria-pressed="true"]{background:#2f6feb;color:#fff}
+.seg.style button[aria-pressed="true"]{background:#e3b341;color:#111}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;color:#b9c2cf;border:1px solid #343b46;
+  border-radius:6px;padding:6px 11px;background:#12151a;cursor:pointer}
+.switch input{accent-color:#2f6feb;margin:0}
+
+/* ---------- 主体布局 ---------- */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:16px;margin-top:16px}
+@media (max-width:1320px){.cols{grid-template-columns:minmax(0,1fr)}}
+.panel{background:#15181e;border:1px solid #272d36;border-radius:8px}
+.panel>h2{font-size:13px;padding:10px 13px;border-bottom:1px solid #272d36;color:#aab4c2}
+.panel>h2 small{color:#7d8694;font-weight:400;margin-left:6px}
+.stageinfo{display:flex;flex-wrap:wrap;gap:6px 16px;padding:9px 13px;border-bottom:1px solid #272d36;
+  font-size:12px;color:#9aa4b2}
+.stageinfo b{color:#e3e8ef;font-weight:600}
+.stageinfo .warn{color:#ffb703}
+.stageinfo .bad{color:#ff6b5e}
+/* nt = 诚实说明行：独占一行，写「本屏哪个开关不起作用 / 哪个交互只是浏览器演示」 */
+.stageinfo .nt{flex:1 1 100%;border-top:1px dashed #272d36;padding-top:7px;color:#8b94a7}
+.stageinfo .nt em{color:#ffa657;font-style:normal}
+.viewport{padding:14px;background:#0b0d10;border-radius:0 0 8px 8px;overflow:auto;max-height:80vh}
+#sizer{position:relative}
+.screen{position:absolute;left:0;top:0;transform-origin:top left;overflow:hidden;
+  -webkit-user-select:none;user-select:none;   /* LVGL 的 lv_label 也不可选文本 */
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+  background:var(--bg,#000)}
+.screen.cursor-off,.screen.cursor-off *{cursor:none}
+
+/* ---------- 评估面板 ---------- */
+.eval{padding:12px 14px;display:flex;flex-direction:column;gap:11px}
+.eval h3{font-size:14px}
+.eval .tag{display:block;font-size:11.5px;color:#8b94a3;font-weight:400;margin-top:2px}
+.eval p{margin:0;font-size:12.5px;color:#c2cad6}
+.eval .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:7px 10px;font-size:12.4px;color:#c2cad6}
+.eval .kv>b{color:#8f99a8;font-weight:400}
+.eval .box{border-left:2px solid #4b5563;padding:7px 10px;background:#12151a;border-radius:0 5px 5px 0}
+.eval .box.good{border-color:#3fb950}
+.eval .box.warn{border-color:#e3b341}
+.eval .box.risk{border-color:#ff6b5e}
+.eval ul{margin:4px 0 0;padding-left:17px;font-size:12.4px;color:#c2cad6}
+.eval li{margin:3px 0}
+.chip{display:inline-block;font-size:11px;padding:0 5px;border-radius:3px;background:#242a33;color:#a9b3c1;margin-right:4px}
+.chip.o{background:#2a2115;color:#e3b341}
+.chip.r{background:#2a1715;color:#ff8f84}
+.chip.g{background:#152a1b;color:#57d273}
+
+/* ---------- 矩阵 / 结论 ---------- */
+.section{margin-top:16px}
+table.matrix{border-collapse:collapse;width:100%;font-size:12.4px}
+table.matrix th,table.matrix td{padding:7px 9px;border-bottom:1px solid #232932;text-align:left;vertical-align:middle}
+table.matrix thead th{color:#9aa4b2;font-weight:500;border-bottom:1px solid #2f3742;white-space:nowrap}
+table.matrix td.dim{color:#95a0ae;white-space:nowrap}
+.barcell{min-width:116px}
+/* 评分条命名为 .sbar（不是 .bar）：TUI 行也用 class="bar"（灰底键位条），
+   若同名，.bar>i 会把 TUI 行里的逐字符 <i> 单元格刷成蓝色块 —— 真实冲突，已验证。 */
+.sbar{height:8px;background:#232932;border-radius:99px;overflow:hidden}
+.sbar>i{display:block;height:100%;background:#4f8ff7}
+.sbar.s5>i{background:#3fb950}.sbar.s4>i{background:#57d273}.sbar.s3>i{background:#e3b341}
+.sbar.s2>i{background:#ff9f45}.sbar.s1>i{background:#ff6b5e}
+.barn{font-family:"Cascadia Mono",Consolas,monospace;color:#c6cfda;margin-bottom:3px;font-size:11.5px}
+tr.total td{border-top:1px solid #39414c;border-bottom:0;font-weight:600;color:#eaeef4;background:#12151a}
+.best{color:#57d273}
+.verdict{padding:14px 16px;font-size:13.2px;color:#cfd6e0;line-height:1.72}
+.verdict h3{font-size:14px;margin:15px 0 5px;color:#eaeef4}
+.verdict h3:first-child{margin-top:0}
+.verdict .big{font-size:15px;color:#fff}
+.verdict ul{margin:5px 0;padding-left:19px}
+.verdict li{margin:4px 0}
+.verdict .accent{color:#ffd663}
+.tbl{width:100%;border-collapse:collapse;font-size:12.4px;margin-top:6px}
+.tbl th,.tbl td{border-bottom:1px solid #232932;padding:6px 9px;text-align:left;vertical-align:top}
+.tbl th{color:#95a0ae;font-weight:500}
+.tbl .num{font-family:"Cascadia Mono",Consolas,monospace}
+.note{color:#7d8694;font-size:11.6px;margin-top:8px;line-height:1.65}
+
+/* ==========================================================================
+   1. 统一设计变量（design tokens）
+   --------------------------------------------------------------------------
+   每个风格一套同名变量。共享界面（文件管理 / 文本编辑）只有一份 DOM，靠换值渲染 ——
+   这样对比出来的差异才是「风格」差异，而不是「布局」差异。落到 LVGL 时应一一对应成
+   lv_obj_set_style_* / lv_theme 的入参。
+   单位：全部是设备像素（LVGL 样式入参）。--z 由控制条「缩放档位」注入。
+   注意：--z 放大字号在真实固件里不免费 —— 位图字体不能缩放，必须烘对应档位
+   （24px x 2 = 48px 档）或改用运行时 TTF。评估面板已量化该成本。
+
+   与本仓库代码契约对齐（EasyEfiPkg/Include/Contract/GuiView.h），便于原型直接翻译成代码：
+     GUI_FONT_PX_SMALL / MEDIUM / LARGE = 16 / 24 / 32  →  --fs3 / --fs2 / --fs1 只取这三档；
+     GUI_HIT_MIN_HEIGHT = 44（可点行硬下限）、GUI_ROW_PAD_Y = 16、GUI_ROW_GAP = 8（间隙不命中）；
+     行高 = max(44, FontPx + 2 x 16) → 16→48、24→56、32→64（GuiViewRowHeightForFont）；
+     顶/底条高取 GUI_TITLE_BAR_H 72 / GUI_STATUS_BAR_H 56 / GUI_KEY_BAR_H 48。
+   所以 A 的 --hit 写成该公式而不是拍一个数；B 见其块内注释（与 Setup 观感有冲突）。
+   ========================================================================== */
+.screen{
+  --z:1;
+  --f1:calc(var(--fs1) * var(--z));   /* 标题 */
+  --f2:calc(var(--fs2) * var(--z));   /* 正文 */
+  --f3:calc(var(--fs3) * var(--z));   /* 次要 */
+  --h:calc(var(--hit) * var(--z));    /* 命中区最小高度（可点行下限） */
+  --p:calc(var(--pad) * var(--z));    /* 内边距 */
+  --g:calc(12px * var(--z));          /* 间距 */
+  --b:calc(var(--bw) * var(--z));     /* 边框宽 */
+  --r:calc(var(--rad) * var(--z));    /* 圆角 */
+  --lh:1.5;
+}
+/* ---------- A 高对比极简（推荐默认） ---------- */
+.screen[data-style="a"]{
+  --bg:#000000;--panel:#0a0a0a;--panel2:#131313;
+  --text:#ffffff;--dim:#8e8e8e;
+  --accent:#ffd60a;--accent-fg:#000000;--danger:#ff453a;
+  --border:#3a3a3a;--strong:#ffffff;
+  --fs1:24px;--fs2:24px;--fs3:16px;   /* 首版只需 24 + 16 两档 */
+  /* 命中区不拍数：抄 GuiView.h 的 GuiViewRowHeightForFont ——
+     max(GUI_HIT_MIN_HEIGHT 44, FontPx + 2 x GUI_ROW_PAD_Y 16) = 24 + 32 = 56px。
+     --pad 随 --z 放大，故 --h 在 1.5x / 2x 下仍是「字号 + 2 倍内边距」，
+     56 > 用户要求的 48 下限，也 > 契约硬下限 44。 */
+  --hit:calc(24px + 2 * var(--pad));
+  --rad:0px;--pad:16px;--bw:1px;
+}
+/* ---------- B 固件经典 ---------- */
+.screen[data-style="b"]{
+  --bg:#0000a8;--panel:#000078;--panel2:#1a1ac8;
+  --text:#ffffff;--dim:#b9b9e8;
+  --accent:#00e0e0;--accent-fg:#000000;--danger:#ff9a8a;
+  --border:#5a5ad8;--strong:#ffffff;--gray:#a8a8a8;
+  --fs1:24px;--fs2:24px;--fs3:16px;
+  /* 真机 Setup 的行高约 34px，但那是 80x25 字符时代的产物：它低于本仓库
+     GuiView.h 的硬下限 GUI_HIT_MIN_HEIGHT = 44。B 取 44（下限），也就是
+     「Setup 的语义 + 我们的命中区下限」，比 A 紧 12px。若一定要 1:1 复刻 Setup 观感，
+     就得同时改 GuiView.h —— 那是契约变更，不是皮肤变更。 */
+  --hit:44px;--rad:0px;--pad:12px;--bw:1px;
+}
+/* ---------- C 卡片栅格 ---------- */
+.screen[data-style="c"]{
+  --bg:#0d1117;--panel:#161b22;--panel2:#1c2230;
+  --text:#e6edf3;--dim:#8b949e;
+  --accent:#58a6ff;--accent-fg:#0b1220;
+  --danger:#f85149;--ok:#3fb950;--warn:#d29922;
+  --border:#30363d;--strong:#58a6ff;
+  --fs1:32px;--fs2:24px;--fs3:16px;   /* 卡片层次需要 3 档 */
+  --hit:44px;--rad:12px;--pad:16px;--bw:1px;
+}
+/* ---------- D 启动器大图标 ---------- */
+.screen[data-style="d"]{
+  --bg:#05070d;--panel:#0d1220;--panel2:#141c2e;
+  --text:#eef2f8;--dim:#8f9bb0;
+  --accent:#7cc4ff;--accent-fg:#05070d;--danger:#ff7a6b;--ok:#3fb950;
+  --border:#2a3550;--strong:#7cc4ff;
+  --fs1:32px;--fs2:24px;--fs3:16px;
+  --hit:56px;--rad:16px;--pad:18px;--bw:2px;
+}
+
+/* ---------- 通用骨架：顶/底条全幅，内容用设备像素（不随分辨率拉伸） ----------
+   条高取 GuiView.h 的常量：GUI_TITLE_BAR_H 72 / GUI_STATUS_BAR_H 56 / GUI_KEY_BAR_H 48，
+   这样原型量出来的行高、条高可以直接抄进布局代码。
+   .scr-top 必须是 flex：顶条里的 .spacer{flex:1} 只有在 flex 容器里才能把状态文本推到右侧。 */
+.scr{position:absolute;inset:0;display:flex;flex-direction:column}
+.scr-top,.scr-bot{flex:none;background:var(--panel);color:var(--text);font-size:var(--f3);
+  padding:calc(var(--p) / 2) var(--p);border-bottom:var(--b) solid var(--border);
+  display:flex;align-items:center;gap:var(--g)}
+.scr-top{min-height:calc(72px * var(--z));flex-wrap:wrap}
+.scr-bot{border-bottom:0;border-top:var(--b) solid var(--border);min-height:calc(56px * var(--z));
+  justify-content:space-between;flex-wrap:wrap}
+.scr-mid{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.title{font-size:var(--f1);font-weight:600}
+.spacer{flex:1}
+.st{color:var(--dim);font-size:var(--f3)}
+.st b{color:var(--text);font-weight:500}
+.dot{display:inline-block;width:calc(9px * var(--z));height:calc(9px * var(--z));border-radius:50%;
+  background:var(--ok);vertical-align:middle}
+.dot.r{background:var(--danger)}.dot.o{background:#e3b341}.dot.g{background:var(--dim)}
+.badge{font-size:var(--f3);padding:calc(var(--p)/4) calc(var(--p)/2);border-radius:var(--r);
+  border:var(--b) solid var(--border);color:var(--dim);background:var(--panel2);white-space:nowrap}
+.badge.d{color:var(--danger);border-color:var(--danger)}
+.badge.a{color:var(--accent);border-color:var(--accent)}
+/* wn = 「演示项 / 有代价」提示：不是选中态，也不是危险操作。
+   优先取风格自己的 --warn 档（C 有 #d29922），没有该档的风格用同一个兜底橙，
+   保证跨风格读起来是同一类信息。落到 LVGL 就是 lv_obj_set_style_text_color + border_color。 */
+.badge.wn{color:var(--warn,#ffa657);border-color:#6b4a2a}
+.act{appearance:none;font:inherit;font-size:var(--f3);color:inherit;background:transparent;
+  border:var(--b) solid var(--border);border-radius:var(--r);padding:calc(var(--p)/2) var(--p);
+  cursor:pointer;min-height:var(--h);display:inline-flex;align-items:center;gap:calc(6px * var(--z))}
+.act:hover{border-color:var(--strong);background:var(--panel2)}
+.act.d{border-color:var(--danger);color:var(--danger)}
+.act.pri{border-color:var(--accent);color:var(--accent)}
+
+/* ==========================================================================
+   2. 启动器（风格差异最大 → 每风格一份定制布局）
+   ========================================================================== */
+/* ---------- A：编号清单，零图标零阴影，粗边框只给当前项 ---------- */
+.a-list{flex:1;min-height:0;overflow:auto;padding:var(--p) 0}
+.a-row{display:flex;align-items:flex-start;gap:var(--g);min-height:var(--h);
+  padding:calc(var(--p)/2) var(--p);border-left:calc(var(--b) * 3) solid transparent;
+  cursor:pointer;font-size:var(--f2);color:var(--text);line-height:var(--lh)}
+.a-row .no{color:var(--dim);min-width:calc(34px * var(--z));font-size:var(--f3);
+  padding-top:calc(var(--f2) * .28)}
+.a-row .nm{flex:1;min-width:0}
+.a-row .sub{display:block;color:var(--dim);font-size:var(--f3);margin-top:calc(2px * var(--z))}
+.a-row:hover{border-left-color:var(--border);background:var(--panel)}
+.a-row[aria-selected="true"]{border-left-color:var(--accent);background:var(--panel2)}
+.a-row[aria-selected="true"] .nm,.a-row[aria-selected="true"] .no{color:var(--accent)}
+.a-row.dis{color:var(--dim)}
+.a-row.dis .nm{text-decoration:line-through}
+.a-row.dgr .nm{color:var(--danger)}
+.a-detail{flex:none;border-top:var(--b) solid var(--border);padding:var(--p);font-size:var(--f3);
+  color:var(--dim);min-height:calc(var(--h) * 1.3)}
+.a-detail b{color:var(--text)}
+.a-keys{display:flex;flex-wrap:wrap;gap:calc(6px * var(--z)) var(--g)}
+.a-dlg{position:absolute;inset:0;background:rgba(0,0,0,.86);display:flex;align-items:center;
+  justify-content:center;padding:var(--p);z-index:9}
+.a-dlg .card{border:calc(var(--b) * 2) solid var(--danger);background:#0a0a0a;padding:var(--p);
+  max-width:calc(780px * var(--z))}
+.a-dlg h4{margin:0 0 calc(var(--p)/2);color:var(--danger);font-size:var(--f2)}
+.a-dlg p{margin:0 0 var(--p);color:var(--text);font-size:var(--f3);line-height:1.7}
+.a-dlg .row{display:flex;gap:var(--g)}
+
+/* ---------- B：顶部标题栏 + 整行高亮（右侧留 1 列）+ 底部快捷键条 ---------- */
+.b-head{flex:none;background:var(--gray);color:#000000;padding:calc(var(--p)/2) var(--p);
+  font-size:var(--f2);font-weight:600;border-bottom:var(--b) solid #000000}
+.b-head small{font-weight:400;font-size:var(--f3)}
+.b-list{flex:1;min-height:0;overflow:auto;padding:calc(var(--p)/2) 0}
+.b-row{position:relative;display:flex;align-items:center;gap:var(--g);min-height:var(--h);
+  padding:0 calc(var(--p)/2);font-size:var(--f2);color:var(--text);cursor:pointer;line-height:var(--lh)}
+.b-row .no{min-width:calc(32px * var(--z));font-size:var(--f3)}
+.b-row .nm{flex:1;min-width:0}
+.b-row:hover::before{content:"";position:absolute;left:calc(var(--p)/2);right:var(--p);top:0;bottom:0;
+  background:var(--panel2);z-index:-1;border:var(--b) solid var(--border)}
+/*
+ * 高亮条「整行但不铺满整行」：右侧刻意留出 1 个字格宽（约 8~16px）的底色空白，不贴屏幕右边缘。
+ * 依据（本仓库实机经验，见 docs/integration-findings.md C2）：
+ *   1) GraphicsConsoleDxe 向行末 / 右下角格写入会触发内部 CRLF，光标跑到下一行首列，
+ *      后续输出整片错位；画到 (Rows-1, Cols-1) 更会触发无法稳定恢复的整屏上滚。
+ *   2) TuiTheme.h 记录的 bit7 约束曾让「铺满整行的 LIGHTCYAN 高亮」直接不输出（S08 实证）。
+ * 结论：把视觉权重压在「最后一列」上在实机是脆的。图形模式虽绕开 ConOut，仍保留这条纪律 ——
+ * 右侧留白同时给滚动条、脏区边缘和光标都留了安全余量。
+ */
+.b-row[aria-selected="true"]::before{content:"";position:absolute;left:0;right:var(--p);top:0;bottom:0;
+  background:var(--accent);z-index:-1}
+.b-row[aria-selected="true"]{color:var(--accent-fg)}
+.b-row.dis{color:var(--dim)}
+.b-row.dgr{color:var(--danger)}
+.b-row[aria-selected="true"] .b-mark{color:var(--accent-fg)}
+.b-mark{font-size:var(--f3);border:var(--b) solid currentColor;padding:0 calc(5px * var(--z))}
+.b-keys{flex:none;background:var(--gray);color:#000000;border-top:var(--b) solid #000000;
+  padding:calc(var(--p)/2) var(--p);display:flex;flex-wrap:wrap;gap:calc(4px * var(--z)) var(--g);
+  font-size:var(--f3);align-items:center;min-height:calc(48px * var(--z))}
+.b-keys kbd{font:inherit;background:#e8e8e8;border:1px solid #555555;padding:0 calc(6px * var(--z));
+  border-radius:2px;display:inline-block;min-height:calc(24px * var(--z))}
+.b-body{padding:calc(var(--p)/2) var(--p);font-size:var(--f3);color:var(--dim);
+  border-top:var(--b) solid var(--border);flex:none}
+
+/* ---------- C：卡片栅格（hover 只改边框/底色，不用阴影） ---------- */
+.c-head{display:flex;align-items:baseline;gap:var(--g);padding:0 var(--p) calc(var(--p)/2);flex:none}
+.c-grid{flex:1;min-height:0;overflow:auto;padding:0 var(--p) var(--p);display:grid;gap:var(--g);
+  grid-template-columns:repeat(auto-fill,minmax(calc(420px * var(--z)),1fr));align-content:start}
+.c-card{display:flex;flex-direction:column;gap:calc(var(--g)/2);background:var(--panel);
+  border:var(--b) solid var(--border);border-radius:var(--r);padding:var(--p);
+  min-height:calc(var(--h) * 1.9);cursor:pointer}
+.c-card:hover{border-color:var(--accent);background:var(--panel2)}
+.c-card[aria-selected="true"]{border:calc(var(--b) * 2) solid var(--accent);background:var(--panel2)}
+.c-card .nm{font-size:var(--f2);color:var(--text);font-weight:600;line-height:1.35}
+.c-card .sub{font-size:var(--f3);color:var(--dim);line-height:1.5;flex:1}
+.c-card .ft{display:flex;align-items:center;gap:calc(6px * var(--z));font-size:var(--f3)}
+.c-card.dgr{border-color:var(--danger)}
+.c-card.dgr .nm{color:var(--danger)}
+/* 「不可用」不用 CSS opacity 表达。LVGL v9.2.2 里 lv_obj_set_style_opa() 只压暗对象自身
+   （边框/底色），子 label 的文字仍全亮；要整棵子树压暗得用 opa_layered，而
+   src/core/lv_obj_style.c:967 见到 opa_layered != COVER 就把该对象切成
+   LV_LAYER_TYPE_SIMPLE —— 分配离屏层再做合成，软件渲染下是实打实的开销。
+   零成本做法：显式换淡色文字 + 收暗底色 + 去掉 hover 反馈。 */
+.c-card.dis{background:var(--bg)}
+.c-card.dis:hover{background:var(--bg);border-color:var(--border)}
+.c-card.dis .nm{color:var(--dim)}
+
+/* ---------- D：居中大图标卡 + 底部说明栏 + 右上状态徽标 ---------- */
+.d-wrap{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;
+  background:linear-gradient(180deg,var(--panel2) 0%,var(--bg) 62%)} /* 两色线性渐变：LVGL bg_grad 原生 */
+.d-top{position:absolute;top:var(--p);right:var(--p);display:flex;gap:calc(var(--g)/2);flex-wrap:wrap}
+.d-plate{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:var(--g);
+  padding:0 var(--p);overflow:auto}
+.d-card{flex:none;width:calc(232px * var(--z));position:relative;display:flex;flex-direction:column;align-items:center;
+  gap:calc(var(--g)/2);padding:var(--p);border:var(--b) solid var(--border);border-radius:var(--r);
+  background:var(--panel);cursor:pointer;text-align:center}
+.d-card:hover{border-color:var(--strong);background:var(--panel2)}
+.d-card[aria-selected="true"]{border:calc(var(--b) * 2) solid var(--strong);background:var(--panel2)}
+/* 图标位：真实固件需烘焙 PNG / C 数组。首版用纯文字方块占位（零资源依赖）。 */
+.d-ico{width:calc(104px * var(--z));height:calc(104px * var(--z));border-radius:var(--r);
+  border:calc(var(--b) * 2) solid var(--strong);display:flex;align-items:center;justify-content:center;
+  font-size:var(--f1);color:var(--accent);background:#0a0f1c}
+.d-card .nm{font-size:var(--f2);color:var(--text);line-height:1.35}
+.d-card .sub{font-size:var(--f3);color:var(--dim)}
+.d-foot{flex:none;border-top:var(--b) solid var(--border);background:var(--panel);padding:var(--p);
+  font-size:var(--f3);color:var(--dim);min-height:calc(var(--h) * 1.4)}
+.d-foot b{color:var(--text);font-size:var(--f2);font-weight:500}
+.d-nav{position:absolute;bottom:calc(var(--h) + var(--p) * 2.6);right:var(--p);display:flex;
+  gap:calc(var(--g)/2)}
+
+/* ==========================================================================
+   3. 文件管理 / 文本编辑：一份 DOM，各风格只换 token
+   ========================================================================== */
+.f-crumb{flex:none;display:flex;align-items:center;gap:calc(var(--g)/2);padding:calc(var(--p)/2) var(--p);
+  border-bottom:var(--b) solid var(--border);font-size:var(--f3);color:var(--dim);flex-wrap:wrap}
+.f-crumb .cr{color:var(--accent);cursor:pointer;border-bottom:var(--b) dotted var(--accent)}
+.f-crumb .cur{color:var(--text)}
+.f-split{flex:1;min-height:0;display:flex}
+.f-left{flex:1.15;min-width:0;border-right:var(--b) solid var(--border);display:flex;flex-direction:column}
+.f-list{flex:1;min-height:0;overflow:auto}
+.f-filter{flex:none;padding:calc(var(--p)/2) var(--p);border-top:var(--b) solid var(--border);
+  font-size:var(--f3);color:var(--dim);display:flex;align-items:center;gap:calc(6px * var(--z))}
+.f-filter .in{flex:1;min-width:0;color:var(--text);border-bottom:var(--b) solid var(--strong)}
+.f-row{display:flex;align-items:center;gap:var(--g);min-height:var(--h);padding:0 var(--p);
+  font-size:var(--f2);cursor:pointer;border-left:calc(var(--b) * 3) solid transparent;line-height:1.4}
+.f-row .ic{flex:none;width:calc(28px * var(--z));text-align:center;color:var(--dim);font-size:var(--f3);
+  font-family:"Cascadia Mono",Consolas,monospace}
+.f-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.f-row .sz{font-size:var(--f3);color:var(--dim);font-family:"Cascadia Mono",Consolas,monospace;white-space:nowrap}
+/* 序号列（键盘优先不变式③：数字直跳要求行号可见） */
+.f-row .no{flex:none;min-width:calc(30px * var(--z));text-align:right;color:var(--dim);
+  font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--f3)}
+.f-row[aria-selected="true"] .no{color:var(--accent)}
+.f-row.dir .nm{color:var(--accent)}
+.f-row:hover{background:var(--panel);border-left-color:var(--border)}
+.f-row[aria-selected="true"]{background:var(--panel2);border-left-color:var(--accent)}
+.f-row[aria-selected="true"] .nm{color:var(--text)}
+/* 与 .c-card.dis 同理：不用 opacity（LVGL 的 opa 不作用于子对象，
+   opa_layered 又要离屏层），改用淡色 + 收掉 hover 反馈。 */
+.f-row.dis{color:var(--dim);background:var(--bg);cursor:default}
+.f-row.dis .nm,.f-row.dis .sz{color:var(--dim)}
+.f-row.dis:hover{background:var(--bg);border-left-color:transparent}
+.f-right{flex:1;min-width:0;padding:var(--p);font-size:var(--f3);color:var(--dim);overflow:auto}
+.f-right .kv{display:grid;grid-template-columns:calc(92px * var(--z)) minmax(0,1fr);gap:calc(5px * var(--z))}
+.f-right .kv b{color:var(--dim);font-weight:400}
+.f-right .kv span{color:var(--text);font-family:"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+.f-prev{margin-top:var(--p);border:var(--b) solid var(--border);border-radius:var(--r);background:var(--panel);
+  padding:calc(var(--p)/2);font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--f3);
+  color:var(--text);white-space:pre;overflow:auto;line-height:1.6}
+.f-actbar{flex:none;display:flex;flex-wrap:wrap;gap:calc(var(--g)/2);padding:calc(var(--p)/2) var(--p);
+  border-top:var(--b) solid var(--border)}
+
+.e-tabbar{flex:none;display:flex;align-items:stretch;border-bottom:var(--b) solid var(--border);
+  background:var(--panel);overflow:auto}
+.e-tab{display:flex;align-items:center;gap:calc(6px * var(--z));padding:calc(var(--p)/2) var(--p);
+  font-size:var(--f3);color:var(--dim);border-right:var(--b) solid var(--border);cursor:pointer;
+  min-height:var(--h);white-space:nowrap}
+.e-tab[aria-selected="true"]{color:var(--text);background:var(--bg);border-bottom:var(--b) solid var(--accent)}
+.e-tab .dirty{color:var(--accent)}
+.e-body{flex:1;min-height:0;display:flex;overflow:hidden;
+  font-family:"Cascadia Mono",Consolas,"Sarasa Mono SC","Noto Sans Mono CJK SC",monospace}
+.e-gut{flex:none;padding:var(--p) calc(var(--p)/2);text-align:right;color:var(--dim);font-size:var(--f3);
+  background:var(--panel);border-right:var(--b) solid var(--border);line-height:1.75;user-select:none}
+.e-gut i{display:block;font-style:normal}
+.e-gut i.on{color:var(--accent)}
+.e-code{flex:1;min-width:0;overflow:auto;padding:var(--p);font-size:var(--f3);color:var(--text);
+  line-height:1.75;white-space:pre}
+.e-code .ln{display:block;cursor:text;border-left:calc(var(--b) * 3) solid transparent}
+.e-code .ln:hover{background:var(--panel)}
+/* 用 border-left 而不是 inset box-shadow：LVGL v9.2.2 的阴影只有外阴影
+   （LV_STYLE_SHADOW_*），没有 inset 语义。透明占位边框避免选中行文字抖动 3px。 */
+.e-code .ln.on{background:var(--panel2);border-left-color:var(--accent)}
+.e-status{flex:none;display:flex;flex-wrap:wrap;gap:calc(var(--p)/2) var(--g);align-items:center;
+  border-top:var(--b) solid var(--border);background:var(--panel);padding:calc(var(--p)/2) var(--p);
+  font-size:var(--f3);color:var(--dim)}
+.e-status .on{color:var(--accent)}
+.e-status .pos{font-family:"Cascadia Mono",Consolas,monospace;color:var(--text)}
+.e-help{flex:none;padding:calc(var(--p)/2) var(--p);font-size:var(--f3);color:var(--dim);
+  border-top:var(--b) solid var(--border);display:flex;flex-wrap:wrap;gap:calc(6px * var(--z)) var(--g)}
+
+/* ==========================================================================
+   4. 现有 TUI 对照（80x25 字符网格 / 每字符 8x16 设备像素）
+   ========================================================================== */
+.tui{background:#000000;color:#c0c0c0;position:relative;
+  font-family:"Cascadia Mono",Consolas,"Sarasa Mono SC","Noto Sans Mono CJK SC",monospace}
+.tui .r{white-space:nowrap;line-height:1}
+/* 逐字符定宽：每格严格 cw x ch 设备像素，8x16 就是固件 VGA 字模的真实尺寸。
+   不靠 font-size / letter-spacing 近似 —— 近似会把 80 列挤成约 63 列，
+   「每字符仅 8px」这个待展示的事实就被悄悄改掉了。 */
+.tui .r i{display:inline-block;height:100%;overflow:hidden;text-align:center;
+  font-style:normal;white-space:pre;vertical-align:top}
+.tui .sel{background:#00aaaa;color:#000000}   /* CYAN 背景，非 LIGHTCYAN：TuiTheme.h bit7 约束 */
+.tui .bar{background:#c0c0c0;color:#000000}
+.tui .ti{color:#55ffff}
+.tui .dg{color:#ff5555}
+.tui .ds{color:#767676}
+.tui .ym{color:#fffa00}
+.tui-real{position:absolute;left:0;top:0;border:1px dashed #ff6b5e;pointer-events:none}
+.tui-cap{position:absolute;font-size:calc(15px * var(--z));color:#ff9f90;
+  font-family:"Cascadia Mono",Consolas,monospace;max-width:520px;line-height:1.6}
+.tui-cap2{position:absolute;right:calc(14px * var(--z));bottom:calc(10px * var(--z));
+  font-size:calc(15px * var(--z));color:#8e8e8e;font-family:"Cascadia Mono",Consolas,monospace}
+
+/* ---------- 自定义鼠标光标（CSS 画，零图片依赖） ---------- */
+.cursor{position:absolute;width:calc(22px * var(--z));height:calc(22px * var(--z));
+  pointer-events:none;z-index:50;left:0;top:0;display:none}
+.cursor[data-cur="arrow"]{display:block}
+.cursor .sha{position:absolute;inset:0;background:#000000;
+  clip-path:polygon(0 0,0 16px,4.4px 12.4px,7.4px 18px,9.6px 17px,6.6px 11.4px,12.6px 11px)}
+.cursor .bd{position:absolute;inset:0;background:#ffffff;
+  clip-path:polygon(1.6px 2.6px,1.6px 14.4px,4.9px 11.2px,7.5px 16.1px,9px 15.4px,6.4px 10.7px,11px 10.4px)}
+.cursor .hot{position:absolute;left:calc(-7px * var(--z));top:calc(-7px * var(--z));
+  width:calc(30px * var(--z));height:calc(30px * var(--z));border:calc(2px * var(--z)) solid var(--accent);
+  border-radius:50%;opacity:0}
+.screen[data-hover="1"] .cursor .hot{opacity:.95}
+.screen[data-hover="1"] .cursor .bd{background:var(--accent)}
+
+/* ---------- 键盘优先（S22 R6 裁定）：卡片也必须带十进制序号 ----------
+   不变式③：列表行首恒显示序号，否则"打数字直达第 N 项"在卡片栅格里不可用。
+   绝对定位，不改变卡片原有排版与视觉重量。 */
+.c-card .no,.d-card .no{position:absolute;top:calc(var(--g) / 2);left:calc(var(--g) / 2);
+  font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--f3);color:var(--dim);
+  min-width:calc(20px * var(--z));text-align:center}
+.c-card[aria-selected="true"] .no,.d-card[aria-selected="true"] .no{color:var(--accent)}
+/* ---------- 键盘优先（S22 R6 裁定）：type-to-jump 回显 + F1 帮助层 ----------
+   实机对应物：回显 = 键位条右侧的 GuiViewTypeAheadEcho()，帮助层 = 模态
+   GUI_FZ_DIALOG（GuiViewKeyHelpBuild 渲染契约表本身，不另写一份文案）。 */
+.kbd-echo{position:absolute;right:var(--p);bottom:var(--p);z-index:70;display:none;
+  font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--f2);color:#12151a;
+  background:var(--accent);padding:calc(4px * var(--z)) calc(10px * var(--z));border-radius:var(--r);
+  letter-spacing:.5px}
+.kbd-echo.on{display:block}
+.kbd-help{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;
+  overflow:auto;background:rgba(0,0,0,.9);padding:var(--p)}
+.kbd-help.on{display:flex}
+.kbd-help .card{border:calc(var(--b) * 2) solid var(--accent);background:#0a0a0a;padding:var(--p);
+  max-width:calc(1180px * var(--z))}
+.kbd-help h4{margin:0 0 calc(var(--p)/2);color:var(--accent);font-size:var(--f2)}
+.kbd-help .cols{display:flex;gap:var(--p);align-items:flex-start;flex-wrap:wrap}
+.kbd-help .col{flex:1 1 calc(360px * var(--z));min-width:0}
+.kbd-help table{border-collapse:collapse;font-size:var(--f3);width:100%}
+.kbd-help th,.kbd-help td{border-bottom:1px solid var(--border);
+  padding:calc(4px * var(--z)) calc(8px * var(--z));text-align:left;
+  color:var(--text,#e9edf3);vertical-align:top;line-height:1.5}
+.kbd-help th{color:var(--dim,#8b94a3);font-weight:400}
+.kbd-help td.k{font-family:"Cascadia Mono",Consolas,monospace;color:var(--accent);white-space:nowrap}
+.kbd-help p.foot{margin:calc(var(--p)/2) 0 0;color:var(--dim,#8b94a3);font-size:var(--f3);line-height:1.6}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <b>EasyEFI · LVGL GUI 风格选型</b>
+      <span>离线单文件原型 · 约束在 LVGL v9.2.2 能力边界内</span>
+    </div>
+    <div class="grp"><span class="gl">风格</span><div class="seg style" id="segStyle"></div></div>
+    <div class="grp"><span class="gl">屏幕</span><div class="seg" id="segScreen"></div></div>
+    <div class="grp"><span class="gl">分辨率预览（GOP 帧缓冲）</span><div class="seg" id="segRes"></div></div>
+    <div class="grp"><span class="gl">缩放档位（LVGL 无自动 DPI）</span><div class="seg" id="segZoom"></div></div>
+    <div class="grp"><span class="gl">预览适配</span><div class="seg" id="segFit"></div></div>
+    <div class="grp"><span class="gl">输入</span>
+      <label class="switch"><input type="checkbox" id="ckCursor" checked>显示鼠标光标</label></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="cols">
+    <section class="panel">
+      <h2 id="stageTitle">预览<small id="stageSub"></small></h2>
+      <div class="stageinfo" id="stageInfo"></div>
+      <div class="viewport" id="viewport">
+        <div id="sizer">
+          <div class="screen" id="screen" data-style="a" data-screen="launcher">
+            <div class="cursor" id="cursor" data-cur="none">
+              <span class="sha"></span><span class="bd"></span><span class="hot"></span>
+            </div>
+            <!-- 键盘优先的两个常驻元素：type-ahead 回显 + F1 帮助层（render() 会重新挂回，
+                 与 #cursor 同一处理方式，避免 innerHTML 覆盖掉它们） -->
+            <div class="kbd-echo" id="kbdEcho"></div>
+            <div class="kbd-help" id="kbdHelp"><div class="card" id="kbdHelpCard"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <h2>风格评估<small>数字均为估算，依据写在括号里</small></h2>
+      <div class="eval" id="evalBox"></div>
+    </aside>
+  </div>
+
+  <section class="panel section">
+    <h2>对比矩阵<small>1~5 分，5 = 该维度最好（成本类=最省，开销类=最低）</small></h2>
+    <div style="overflow:auto;padding:0 14px 12px">
+      <table class="matrix" id="matrix"></table>
+      <div class="note" id="matrixNote"></div>
+    </div>
+  </section>
+
+  <section class="panel section">
+    <h2>键盘优先：纯键盘操作路径<small>长期裁定 S22 R6 —— 键盘必须能完成全部功能，鼠标 / 触摸板 / 触摸屏只是 bonus；唯一事实来源是契约表 <code>GuiViewKeysMenu / List / Editor</code></small></h2>
+    <div style="overflow:auto;padding:0 14px 14px">
+      <p style="font-size:13px;color:#cfd6e0;line-height:1.75;margin:2px 0 10px">
+        三条不变式：<b>①</b> 只用键盘即可完成全部操作；<b>②</b> 任何功能都不得只有指针入口，
+        存在命中区却无等价键位 = 契约违约，由 <b class="mono">GuiViewKeyAudit()</b> 在宿主用例里抓（每页必须覆盖
+        <span class="mono">MOVE_UP / MOVE_DOWN / ACTIVATE / BACK / FOCUS_NEXT / TYPE_NUMBER / TYPE_LETTER / HELP</span>）；
+        <b>③</b> 列表行首恒显示十进制序号，数字键与字母键都能"打字直达"；
+        <b>④</b> 列表/工具栏区的<b>裸 a-z 全部留给首字母跳转、裸 0-9 全部留给序号直跳</b>，页面命令一律用
+        F1..F9 或 Ctrl/Alt 组合（仅模态区内可用的裸键除外，如 Y/N）；标点（<span class="mono">/</span>）不受此限
+        —— 否则"字母直跳"会被随机字母打断。
+        扫描码复用 <span class="mono">Contract/TuiInput.h</span> 的 <span class="mono">SCAN_*</span>，
+        所以降级回 TUI 时不需要重学键位。
+      </p>
+      <table class="tbl">
+        <thead><tr><th style="width:150px">键</th><th style="width:190px">语义动作</th><th>说明（三页通用的部分不再重复）</th></tr></thead>
+        <tbody>
+          <tr><td class="num">↑ / ↓</td><td>MOVE_UP / MOVE_DOWN</td><td>逐条移动，自动跳过灰显项；视口跟随选中行</td></tr>
+          <tr><td class="num">PgUp / PgDn</td><td>PAGE_UP / PAGE_DOWN</td><td>整页翻；选中同步到本页首/末行</td></tr>
+          <tr><td class="num">Home / End</td><td>HOME / END</td><td>首项 / 末项（预览页 = 文首 / 文末）</td></tr>
+          <tr><td class="num">0-9（连打）</td><td>TYPE_NUMBER</td><td><b>序号直跳</b>：1-based，多位累积（打 "12" → 第 12 行），单按 <b class="mono">0</b> = 第 10 项，越界钳到末行；与 TUI <span class="mono">ListHandleKey</span> 的 <span class="mono">CMD_CHAR</span> 同语义，但支持多位</td></tr>
+          <tr><td class="num">a-z（连打）</td><td>TYPE_LETTER</td><td><b>首字母前缀查找</b>：大小写无关，跳过行号前缀，从当前行之后开始并环绕；同前缀连打自动轮转下一个命中；无命中不改选中；静默 1200 ms 后重新起头</td></tr>
+          <tr><td class="num">Backspace</td><td>TYPE_BACKSPACE</td><td>删掉刚打的字符（缓冲空时才落回"返回上一级"）</td></tr>
+          <tr><td class="num">Enter</td><td>ACTIVATE</td><td>执行焦点对象 —— <b>与"单击该行"是同一条代码路径</b>，不是两套实现</td></tr>
+          <tr><td class="num">Esc</td><td>BACK</td><td>逐级退化：关模态框 → 返回上一级 → 退出 GUI 回 TUI</td></tr>
+          <tr><td class="num">Tab / Shift+Tab</td><td>FOCUS_NEXT / PREV</td><td>焦点区环绕：<span class="mono">LIST → HEADER（面包屑/卷）→ TOOLBAR（排序/过滤/上一级）</span>；模态框存在时抢占，Tab 出不去</td></tr>
+          <tr><td class="num">F1 / ?</td><td>HELP</td><td>帮助层（内容就是这张表）—— 键盘可达的自解释，无鼠标也能查到键位；<span class="mono">?</span> 与 <span class="mono">F1</span> 同为 <span class="mono">GUI_KA_HELP</span>，任意页面生效</td></tr>
+          <tr><td class="num">F2</td><td>RELOAD</td><td>菜单页重读 launcher.json / 文件页重扫当前目录。放 F2 而不是 TUI 的裸 <span class="mono">r</span>：<b>裸字母已让给跳转</b>；F2 在 TUI 的文件页与启动页都空闲（只在 Editor 里 = 保存，而本页是只读预览）</td></tr>
+          <tr><td class="num">F9 / Ctrl+F9</td><td>SORT_NEXT / SORT_REVERSE</td><td>磁盘与文件页：F9 循环排序键（名称→大小→时间→扩展名）、Ctrl+F9 翻转升降序。选 F9 是因为它在现有 TUI（FileManager / Editor）里都未占用；F3~F8、F10 留给已冻结的 <span class="mono">F3:hex F4:edit F5:copy F6:ren F7:new F8:del F10:quit</span>，GUI 与 TUI 共用一套肌肉记忆</td></tr>
+          <tr><td class="num">/</td><td>FILTER</td><td>进入过滤输入（与 TUI <span class="mono">FmCore.c</span> 的 <span class="mono">'/'</span> 同键）：此后再打字母是<b>过滤串</b>而非跳转，<span class="mono">Esc</span> 退出、<span class="mono">Backspace</span> 删字符 —— 过滤态就是一个模态区</td></tr>
+          <tr><td class="num">Ctrl+U</td><td>TYPE_CLEAR</td><td>清空刚打的字符但<b>不退出</b>查找/过滤态。预览页的"跳到第 N 行"由 <span class="mono">0-9</span>（TYPE_NUMBER）承担、命中导航由 <span class="mono">F9 / Ctrl+F9</span> 承担，因此这里<b>不再借用</b> TUI Editor 的 <span class="mono">F6 Goto</span> / <span class="mono">F3</span> / <span class="mono">F4</span>——那三个键仍在 F3~F8 冻结段里，留给降级回 TUI 时的肌肉记忆</td></tr>
+          <tr><td class="num">Y / N</td><td>CONFIRM_YES / NO</td><td>高危项（重启、FPT/AFU 刷写）二次确认。<b>只在模态区内生效</b>：帮助层与确认框抢占焦点时，裸字母不再被当成跳转键</td></tr>
+          <tr><td class="num">Ctrl+Q</td><td>QUIT</td><td>显式退出；裸 <span class="mono">q</span> 不踩（防止在预览正文里误退）</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="font-size:13.4px;color:#eaeef4;margin:16px 0 5px">本页依赖指针的演示 → 实机键盘等价路径</h3>
+      <table class="tbl">
+        <thead><tr><th style="width:180px">演示项</th><th style="width:190px">本页指针操作</th><th>实机纯键盘路径 / 结论</th></tr></thead>
+        <tbody>
+          <tr><td>悬停高亮</td><td>鼠标移过行 / 卡片</td><td><b>不需要等价物</b>：hover 只是视觉加成，语义上的"当前项"由焦点行承担（↑↓ 移动 + accent 左边框）。实机 <span class="mono">LV_STATE_HOVERED</span> 有就显示，没有也不损失任何功能</td></tr>
+          <tr><td>文件列表滚动</td><td>滚轮、按住拖动（<span class="mono">LVGL</span> 原生 scroll）</td><td><b>必须走键盘</b>：UEFI AbsolutePointer / SimplePointer 与 <span class="mono">lv_indev_data_t</span> 都没有滚轮字段，实机滚动 = PgUp/PgDn + Home/End + 数字直跳第 N 行，指针拖动只是加速。本页的滚轮纯属浏览器便利，键位条文案不得出现"滚轮"</td></tr>
+          <tr><td>面包屑跳目录</td><td>点某一级的 crumb</td><td><b>Tab → HEADER 区 → ←→ 逐级 → Enter</b>；退化路径是 <span class="mono">Esc</span> / <span class="mono">Backspace</span> 直接回上一级。本页 <b>←→</b> 即逐级收放面包屑、<span class="mono">Esc</span> 逐级退化（不给 <span class="mono">u</span> 这类裸字母：它属于跳转键）</td></tr>
+          <tr><td>卡片栅格选条目（C）</td><td>点卡片</td><td><b>↑↓ + ←→ 二维移动</b>：需要显式 <span class="mono">lv_group_set_wrap()</span> 与自定义左右映射，否则键盘在网格里走不通 —— 这是 C 风格"键盘可完全替代"打分低于 A/B 的直接原因</td></tr>
+          <tr><td>翻页按钮（D）</td><td>点上一页 / 下一页</td><td><b>← / →</b> 翻页 + Enter 执行（rEFInd 的原生交互）。本页 ←→ 只给"翻到第 N 页"的文案反馈（示意，数据只有一屏），实机是真翻页 —— 键盘路径本身没有缺口</td></tr>
+          <tr><td>危险确认框的两个按钮</td><td>点 确认 / 取消</td><td><b>Y / N 键</b>（本页已实现）。按钮存在只是因为指针用户看得见，不是唯一入口</td></tr>
+          <tr><td>编辑器正文定位光标</td><td>点某一行、点某一列</td><td><b>↑↓ 移行、←→ 移列、数字直跳第 N 行、字母跳到下一匹配行</b>；点列只能定到字符粗粒度，键盘反而是主路径</td></tr>
+          <tr><td>标签页切换（Editor）</td><td>点标签（本页只标注"示意"）</td><td><b>Tab → TOOLBAR 区 → ←→ → Enter</b>（或 <span class="mono">]</span> 下一个）。本页标签是静态示意，不代表键盘缺口</td></tr>
+          <tr><td>"显示鼠标光标"开关</td><td>顶栏勾选框</td><td>纯演示开关，用来确认光标掩码（<span class="mono">LvglInputLib/CursorArrow.c</span> 的 24x24 ARGB8888）与热区位置；关掉后本页仍可用键盘走完</td></tr>
+        </tbody>
+      </table>
+
+      <div class="note">
+        <b>本页已按实机语义实现、可直接用键盘验证</b>：↑↓←→、Enter、Esc、PgUp/PgDn、Home/End、
+        <b>多位数字直跳（含单按 0 = 第 10 项、越界钳到末行）</b>、<b>字母前缀查找 + 同前缀轮转 + 1200 ms 超时</b>、
+        Backspace 删字符、<b>F1</b> 帮助层、Y / N 确认、<b>/</b> 过滤、<b>Ctrl+Q</b> 退出提示 —— 把顶栏"显示鼠标光标"取消勾选，
+        就能在看不见指针的状态下把 启动器 → 文件管理 → 文本编辑 走一遍。<br>
+        <b>本页未实现（属实现细节，不影响选型）</b>：Tab 焦点区切换的可见焦点环、F2 重扫 / F9 排序 的真实数据联动（本页数据是静态样例，只给文案反馈）——
+        实机键位见上表，落地位置分别是 <span class="mono">GUI_FOCUS_STATE</span> 与 <span class="mono">GuiViewFmSetSort / GuiViewFmSetFilter</span>。<br>
+        所有键盘行为在写这份参考页时<b>均未编译、未实机验证</b>，构建机核对清单见 <span class="mono">docs/gui-verification.md</span>。
+      </div>
+    </div>
+  </section>
+
+  <section class="panel section">
+    <h2>结论与落地清单<small>首版做哪个风格 / 需要哪几档字号 / 4K 怎么办</small></h2>
+    <div class="verdict" id="verdict"></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* ==========================================================================
+   0. 假数据（语义取自 config/launcher.example.json 与 docs/user-guide.md）
+   ========================================================================== */
+var STATUS = {ver:"v1.0.0", arch:"x64", sb:"SB:OFF", p3:"P3:OK"};
+
+var LAUNCH = [
+  {t:"启动 Windows Boot Manager", s:"NVMe 分区 2 · EFI/Microsoft/Boot/mgfw.efi", tag:"默认", n:"W"},
+  {t:"从 U 盘镜像引导", s:"auto:/EFI/BOOT/BOOTX64.EFI · KINGSTON 32 GB 已检出", tag:"就绪", n:"U"},
+  {t:"本地 WinPE 维护环境", s:"data:/entries/winpe.efi · 需 P3 资料区可达", tag:"P3", n:"P"},
+  {t:"工具包资料区", s:"打开文件管理器 · 浏览脚本 / 固件备份 / ISO 镜像", tag:"内置", n:"文"},
+  {t:"文本编辑器", s:"打开 Editor · UTF-8 字节保真 · 中文正常显示", tag:"内置", n:"编"},
+  {t:"Intel FPT 固件读写", s:"HIGH RISK：直接写 SPI flash，先 dump 备份再刷", tag:"危险", danger:true, n:"F"},
+  {t:"AMI AFU 刷录", s:"HIGH RISK：确认固件型号完全匹配，否则有变砖风险", tag:"危险", danger:true, n:"A"},
+  {t:"NVRAM 启动项管理", s:"写 BootNext · x64 / AARCH64 双架构可用", tag:"NVRAM", n:"N"},
+  {t:"返回 UEFI Shell", s:"ESC · 保留已映射卷与已加载的 ntfs3g 驱动", tag:"Shell", n:"S"},
+  {t:"Linux LiveCD ARM64", s:"[arch mismatch] 本机为 x64，已按架构过滤灰显", tag:"灰显", disabled:true, n:"L"},
+  {t:"重启", s:"ExitBootServices + ResetSystem · 需 Y/N 二次确认", tag:"危险", danger:true, n:"R"}
+];
+var LAUNCH_TOP = [0,1,3,5,10];   /* D 首屏只放高频入口，其余靠翻页 */
+
+var TREE = {n:"本机卷", dir:true, kids:[
+  {n:"ESP (P1)", dir:true, fs:"FAT32 · 64 MiB", kids:[
+    {n:"EFI", dir:true, kids:[
+      {n:"BOOT", dir:true, kids:[{n:"BOOTX64.EFI", sz:"1.2 MiB"}, {n:"BOOTAA64.EFI", sz:"1.1 MiB"}]},
+      {n:"Microsoft", dir:true, kids:[{n:"Boot", dir:true, kids:[{n:"bcd", sz:"28 KiB"}]}]}
+    ]},
+    {n:"startup.nsh", sz:"2.1 KiB"},
+    {n:"Shell.efi", sz:"1.0 MiB"},
+    {n:"ntfs3g.efi", sz:"684 KiB"}
+  ]},
+  {n:"DATA (P3)", dir:true, fs:"NTFS · 8.0 GiB", kids:[
+    {n:"docs", dir:true, kids:[
+      {n:"用户指南.md", sz:"5.0 KiB"},
+      {n:"design.md", sz:"46.4 KiB"},
+      {n:"刷写风险清单.md", sz:"3.1 KiB"}
+    ]},
+    {n:"scripts", dir:true, kids:[
+      {n:"fpt.nsh", sz:"1.8 KiB"},
+      {n:"backup-bios.nsh", sz:"920 B"},
+      {n:"readme.txt", sz:"410 B"}
+    ]},
+    {n:"entries", dir:true, kids:[
+      {n:"winpe.efi", sz:"68 MiB"},
+      {n:"ubuntu-24.04-desktop-amd64.iso", sz:"5.9 GiB"}
+    ]},
+    {n:"payloads", dir:true, kids:[
+      {n:"bios-backup-20261201.bin", sz:"16 MiB"},
+      {n:"me.bin", sz:"8.0 MiB"}
+    ]},
+    {n:"launcher.json", sz:"3.4 KiB"},
+    {n:"noautorun", sz:"0 B"}
+  ]},
+  {n:"USB (KINGSTON)", dir:true, fs:"FAT32 · 29.7 GiB", kids:[
+    {n:"EFI", dir:true, kids:[{n:"BOOT", dir:true, kids:[{n:"BOOTX64.EFI", sz:"1.2 MiB"}]}]},
+    {n:"win11_24h2.iso", sz:"6.2 GiB"}
+  ]}
+]};
+
+var EDIT = {
+  file:"DATA (P3)/docs/用户指南.md", dirty:true,
+  lines:[
+    "# EasyEFI 用户指南（v0.1）",
+    "",
+    "## 关闭 Secure Boot",
+    "本镜像未签名，需在目标机固件设置中关闭 Secure Boot。",
+    "常见入口：开机按 Del / F2 / F10 / F12 -> Security -> Secure Boot -> Disabled。",
+    "",
+    "## BitLocker 警告",
+    "关闭 SB 会改变 TPM PCR7。若目标机启用了 BitLocker，",
+    "下次启动可能要求恢复密钥 —— 操作前务必确认密钥在手。",
+    "",
+    "## 刷机工具（用户自备）",
+    "厂商工具为专有软件，不随镜像分发。放入 ESP 的 EFI/Tools/ 目录后，",
+    "在 P3 的 scripts/ 下写 .nsh 调用，菜单项 path 指向该脚本即可。",
+    "",
+    "注意：刷写 SPI 闪存有变砖风险，确认固件型号匹配后再执行。"
+  ]
+};
+function editBytes(){ var n=0; EDIT.lines.forEach(function(l){n+=utf8Len(l)+1;}); return n; }
+function utf8Len(s){
+  var n=0; for (var i=0;i<s.length;i++){ var c=s.charCodeAt(i);
+    if (c<0x80) n+=1; else if (c<0x800) n+=2; else n+=3; } return n;
+}
+
+/* 现有 TUI 的 80x25 网格文案：菜单项/状态栏/键位条取自
+   LauncherCore.c（DrawStatusBar / DrawMenu / DrawKeybar）与 launcher.example.json，
+   行序与选中行为示意。desc 行末尾的 ? 是 design.md D7 记录的 CJK 占位符现状。 */
+var TUI_LINES = [
+  {c:"bar", t:" EasyEFI v1.0.0 | x64 | SB:OFF | P3:OK | 80x25 "},
+  {c:"ti",  t:" EasyEFI Launcher"},
+  {c:"",    t:""},
+  {c:"",    t:" 1. Windows installer (external)"},
+  {c:"",    t:" 2. Linux LiveCD x64 (external)"},
+  {c:"ds",  t:" 3. Linux LiveCD ARM64 (external) [arch mismatch]"},
+  {c:"",    t:" 4. Local WinPE (data volume)"},
+  {c:"sel", t:" 5. External media: KINGSTON/EFI/BOOT/BOOTX64.EFI"},
+  {c:"dg",  t:" 6. Intel FPT flash tool !"},
+  {c:"dg",  t:" 7. AMI AFU flash tool !"},
+  {c:"",    t:" 8. Boot installed OS (NVRAM menu)"},
+  {c:"",    t:" 9. FileManager"},
+  {c:"",    t:" 10. Editor"},
+  {c:"",    t:" 11. NVRAM boot menu"},
+  {c:"",    t:" 12. Return to UEFI Shell"},
+  {c:"dg",  t:" 13. Reboot"},
+  {c:"",    t:""},
+  {c:"",    t:""},
+  {c:"ym",  t:" desc: Find BOOTX64.EFI on other media  (CJK -> ?)"},
+  {c:"bar", t:" Up/Dn/1-9:Select Enter:Run S:Shell R:Reload ?:Help"}
+];
+
+/* ==========================================================================
+   1. 评估数据
+   ========================================================================== */
+var DIMS = ["实现成本（5=最省）","字库 / 资源经济性","软渲染开销（5=最低）","高分屏可读性（4K）",
+            "鼠标命中区","键盘可完全替代","与现有 TUI 连续性","易用性总评"];
+/* c 的「键盘可完全替代」按 S22 R6 裁定从 5 降到 4：与它自己的评语一致 ——
+   栅格需要显式 lv_group_set_wrap + 自定义左右映射才走得通（LVGL 默认只给线性焦点顺序），
+   属于"能做但要额外证明"，不是 A/B 那种开箱即得的线性可达。 */
+var SCORES = {a:[5,5,5,4,5,5,4,5], b:[5,5,5,3,4,5,5,4], c:[3,3,4,3,4,4,3,4], d:[2,2,4,4,5,5,2,3]};
+var STYLE_NAME = {a:"A 高对比极简", b:"B 固件经典", c:"C 卡片栅格", d:"D 大图标启动器"};
+var SCREEN_NAME = {launcher:"启动器 Launcher", files:"文件管理 FileManager",
+                   editor:"文本编辑 Editor", tui:"现有 TUI 对照"};
+var RES = [{k:"1280",w:1280,h:800,ppi:113,label:"13 寸 16:10"},
+           {k:"1920",w:1920,h:1080,ppi:141,label:"15.6 寸 16:9"},
+           {k:"3840",w:3840,h:2160,ppi:331,label:"13.3 寸 4K"}];
+
+var FCHARS = 3500;
+function fontKB(px, bpp){ return Math.round(FCHARS * px * px * (bpp/8) / 1000); }
+var FONT_ROWS = [16,24,32].map(function(px){ return {px:px, kb:fontKB(px,4), kb1:fontKB(px,1)}; });
+function mm(px, ppi){ return (px / ppi * 25.4).toFixed(1); }
+function fontTable(){
+  var h = '<table class="tbl"><thead><tr><th>档位</th><th>3500 字 @4bpp</th>'
+        + '<th>算式（每字形 px*px*0.5B）</th><th>@1bpp 无灰度</th></tr></thead><tbody>';
+  FONT_ROWS.forEach(function(r){
+    h += '<tr><td class="num">'+r.px+'px</td><td class="num">约 '+r.kb+' KB</td>'
+       + '<td class="num mono">'+FCHARS+' * '+r.px+' x '+r.px+' x 0.5 B</td>'
+       + '<td class="num">约 '+r.kb1+' KB</td></tr>';
+  });
+  var two = FONT_ROWS[0].kb + FONT_ROWS[1].kb;
+  var three = two + FONT_ROWS[2].kb;
+  h += '<tr><td>两档 / 三档</td><td class="num">约 '+(two/1000).toFixed(2)+' MB / '
+     + (three/1000).toFixed(2)+' MB</td><td class="num mono">448+1008 / +1792 KB</td>'
+     + '<td class="num">约 '+(two/2000).toFixed(2)+' MB</td></tr></tbody></table>';
+  return h;
+}
+var FONT_NOTE = '<div class="note"><b>算式</b>：4bpp = 每像素 4 bit（16 级灰度抗锯齿）。'
+  + '单字形 16px 档 = 16 x 16 x 0.5 B = 128 B，3500 x 128 B 约 448 KB；'
+  + '24px 档 = 24 x 24 x 0.5 B = 288 B，3500 x 288 B 约 1008 KB；'
+  + '32px 档 = 32 x 32 x 0.5 B = 512 B，3500 x 512 B 约 1792 KB（以上按 1000 进制，估算）。'
+  + '<br><b>运行时 TTF 替代</b>：可在任意 px 渲染，省掉多档烘焙；代价是字形栅格化 CPU '
+  + '+ 字形缓存（估算 256~512 KB 池）+ AA64 需实测；TTF 本体（子集化后估算 3~8 MB）仍需落盘。'
+  + '<br><b>放置位置的硬约束</b>：ESP 分区只有 64 MiB（AGENTS.md），P3 要走 ntfs3g 驱动才可见 —— '
+  + '驱动加载失败进 DEGRADED 时读不到 P3 字体，中文菜单直接失效。'
+  + '所以主档必须烘进 .efi 或放 ESP，P3 只放扩展档。</div>';
+
+var EVAL = {
+a:{
+  name:"A 「高对比极简」",
+  tagline:"推荐默认 · 纯黑底 / 纯白正文 · 零图标零阴影零渐变",
+  why:"强调色选 <b>黄 #ffd60a</b> 而不是青 #4fd8ff，依据是可算的：按 WCAG 相对亮度公式，黄对纯黑对比度约 14.9:1、青约 12.6:1、纯白 21:1（估算）。正文已经占用白，而黄与白的色相区分度显著高于青与白（青在白到灰阶的序列里容易被读成「次要文字」，在低质量 VA 面板上还偏灰）。另外黄/蓝是红绿色觉缺陷者保留的色轴，青与白对他们更易混。危险操作不复用黄，改用红 #ff453a（约 6.2:1），并且<b>必须同时带「危险」文字与 ! 标记</b>，不让颜色单独承载语义。",
+  cost:[["LVGL 原生","lv_obj（矩形 + 单边边框 + flex 列）、lv_label、lv_scrollbar；圆角设 0 直接省掉弧边光栅化"],["需要自绘","无。「当前项」用 border-left 3px + 底色即可，不必自绘三角或图标"],["额外资源","零：无图标、无渐变、无阴影、无位图分割线"]],
+  font:"首版只需 <b>24px + 16px 两档</b>（约 1008 + 448 = 1456 KB）。标题不烘 32px：A 的层级靠 24px + 粗边框 + 留白拉开，省掉约 1792 KB。缩放档位设 1.5x/2x 时正文变成 36/48px，而位图字体不能缩放，所以要么再烘 36/48px 档（48px 约 " + fontKB(48,4) + " KB），要么改用运行时 TTF —— 这是「缩放档位」真正的隐性成本。",
+  render:"最低。无阴影 = 无逐像素模糊核；无圆角 = 无弧边抗锯齿；无渐变 = 纯色 fill。一次整屏脏区重绘接近 memcpy 级 Blt。估算 1280x800 @32bpp 一帧约 4.0 MB、3840x2160 约 32 MB —— 注意这是分辨率带来的带宽问题（7.6 倍），与风格无关。",
+  dpi:"正文 24px 的物理字高估算：1280x800（113 PPI）约 " + mm(24,113) + " mm，1920x1080（141 PPI）约 " + mm(24,141) + " mm，4K 13.3 寸（331 PPI）只有 " + mm(24,331) + " mm，已逼近中文笔画可辨的下限。所以 4K 必须走缩放档位，不能指望字号档硬扛。",
+  hit:"命中区 56px 是四风格里最稳的，且不是拍出来的：它等于 GuiView.h 的 GuiViewRowHeightForFont(24) = max(44, 24 + 2 x 16)，行高等于命中区，没有内边距被裁掉的风险。整行可点 + 左侧可达边缘，按 Fitts 定律点击耗时最低；行间距用 border-left 撑而不是留白死区。",
+  kbd:"完全可替代：线性列表 + 行首序号，数字直跳与字母前缀跳转都是天然一等公民；命令键走 F1 帮助 / F2 重扫 / F9 排序 / <b>/</b> 过滤（裸字母已全部让给跳转，不再有 TUI 的 R 重扫）。鼠标只是加速器。",
+  cont:"中上。保留「编号清单 + 顶部状态栏 + 底部键位条」三个 TUI 锚点，但配色从彩色属性改为纯黑 + 单强调色，老用户需要适应一次。",
+  risk:["无图标：11 项长列表扫读慢于 C/D，靠中文短标签 + 编号补偿",
+        "纯黑底 + #3a3a3a 细边框在低对比面板（廉价 TN）上分区边界会消失，保底做法是白 1px 边框",
+        "信息密度低：1280x800 下同屏约 10 行，超过 11 项必须滚动，而固件里没有惯性滚动，手感偏硬",
+        "黄若同时用于「当前项」和「警告」语义会撞，本方案已把警告让给红色"],
+  lvgl:["纯原生、无自绘，Launcher 列表 + 状态栏预计百行内可完成","零资源依赖，DEGRADED 场景同样可用","首版建议先落这一套 token，B 作为第二套 token 复用同一棵控件树"]
+},
+b:{
+  name:"B 「固件经典」",
+  tagline:"UEFI Setup 观感 · 深蓝底白字 · 高亮条整行但右侧留 1 列",
+  why:"直接复用现有 TUI 的语义色映射，视觉迁移成本几乎为零：青底黑字高亮对齐 TUI_ATTR_SELECTED（FG_BLACK | BG_CYAN），灰条 LIGHTGRAY 做标题栏与键位条，LIGHTRED 做危险项。刻意不把浅青当背景：TuiTheme.h 记录 S08 实证 LIGHTCYAN 背景 0xB0 含 bit7，固件 SetAttribute 返回 EFI_UNSUPPORTED，高亮会整条消失。",
+  cost:[["LVGL 原生","lv_obj + lv_label + lv_btnmatrix（底部键位条天然就是一个 btnmatrix，自带 pressed/focused 态）"],["需要自绘","只有「高亮条右侧留 1 列」的对齐：用固定 right 内缩实现，不需要自绘矩形"],["额外资源","零图标；键帽用 1px 边框矩形"]],
+  font:"同样 <b>24px + 16px 两档</b>（约 1456 KB），但 B 对 16px 档的依赖比 A 更重（键位条、灰条小字、! 标记全靠它），16px 在 B 里算主档，必须烘。B 的命中区贴在 44px 硬下限、行比 A 紧 12px：缩放档位拉到 2x 时深蓝底上的密集行会开始粘连，所以 B 的舒适上限约 1.5x，要上 2x 需先把 --hit 提到 56。",
+  render:"低，与 A 同级（估算差 &lt;5%）。但整屏深蓝是一次全屏 fill，深底 + 白字的抗锯齿边缘是主要成本；无圆角、无阴影、无渐变。",
+  dpi:"命中区 44px 在 4K 上物理高度估算 " + mm(44,331) + " mm，明显低于 A 的 " + mm(56,331) + " mm。白字对 #0000a8 的对比度约 13.4:1 是够的，但深蓝底上的细笔画中文更容易发糊（蓝底会放大抗锯齿的彩边感），所以 4K 可读性给 3 分。",
+  hit:"44px 是本仓库契约的硬下限（GUI_HIT_MIN_HEIGHT），达标但不宽裕；比 A 少 12px，深蓝底上相邻行白字挨得近，手抖或低精度 USB 鼠标的误点率高于 A。注意：1:1 复刻 Setup 的约 34px 行高不可接受，那已经踩穿下限 —— B 只能取「Setup 的语义 + 44px 下限」。",
+  kbd:"完全可替代，且键盘语义最顺（上下选择 / Enter 执行 / Esc 返回 / 1-9 与 a-z 直跳 / 命令键全走 F 键与 Ctrl）：B 的行就是 TUI 的行，现有 <span class=\"mono\">Up/Dn/1-9:Select Enter:Run S:Shell R:Reload ?:Help</span> 键位条几乎原样搬上来，只把裸字母命令（R 重扫、S 搜索）换成 <span class=\"mono\">F2</span> / <span class=\"mono\">/</span>——裸字母已全部让给打字直达，帮助由 <span class=\"mono\">F1</span>（或 <span class=\"mono\">?</span>）承担，<span class=\"mono\">F3~F8、F10</span> 仍冻结给 FM/Editor。",
+  cont:"最高，四风格里唯一 5/5。与现有 80x25 TUI 几乎同构，固件工程师零学习成本，截图贴进故障工单别人也一眼看懂。",
+  risk:["观感易被判定为「网页版 BIOS」，用户可能觉得图形化没有价值",
+        "深蓝 + 灰条在 OLED / 高对比面板上偏色明显，跨厂观感差异比 A 大",
+        "键位条中文标签在 1280 宽度下容易折成两行，破坏「经典」观感",
+        "「高亮条不铺满整行」这条纪律对外行像 bug，需要在设计说明里写清依据（本页 CSS 已写）"],
+  lvgl:["纯原生，lv_btnmatrix 是 B 的核心控件","高亮条留白纪律见 CSS 中 .b-row 上方注释","零资源依赖"]
+},
+c:{
+  name:"C 「卡片栅格」",
+  tagline:"深色底 + 圆角卡片网格 · 中文标题 + 一行副标题 + 状态徽标",
+  why:"每张卡承载「一个入口 + 一行说明 + 一个状态」，信息分组最接近现代桌面应用，扫读效率高于 A 的行式清单。hover 只改「边框色 + 底色」，刻意不用阴影：阴影在软渲染里是逐像素模糊核，4K 全屏重绘时开销最不稳定，属于可以避免的成本。",
+  cost:[["LVGL 原生","lv_obj grid（flex wrap + 固定卡宽）、border-radius（v9 支持弧边抗锯齿）、徽标用 lv_label 加圆角容器"],["需要自绘","状态徽标的「圆点 + 文字」建议用 2 个 lv_label 拼；本页选中态用了 inset 描边，而 LVGL v9 没有 inset box-shadow，真实实现要改成 border-width 加粗 + border-color，会让卡片尺寸抖动 1px，必须预留占位"],["额外资源","不需要图标也能成立（这是 C 优于 D 的关键）；若要更好看，图标仍需烘焙"]],
+  font:"需要 <b>32 + 24 + 16 三档</b>：32 给卡标题拉开层次、24 给正文、16 给副标题与徽标，合计约 " + ((FONT_ROWS[0].kb + FONT_ROWS[1].kb + FONT_ROWS[2].kb) / 1000).toFixed(2) + " MB（3500 字 @4bpp）。相对 A/B 的真实增量就是多一档 32px 约 1792 KB。若接受卡标题也用 24px（层次变弱），C 可退化为两档、省约 1.8 MB。",
+  render:"中。圆角 = 每卡 4 个弧边抗锯齿，11 张卡约 44 个弧边，面积小、绝对成本可控。真正的开销在网格重排：卡片数超过 12 时 flex 重排有可感知耗时（估算十毫秒级），切分辨率或切缩放档会触发一次。滚动成本与 A 同级。",
+  dpi:"卡片网格在 1280x800 下同屏约 6 张（2 列 x 3 行），4K 不缩放能塞 20 张以上 —— 听着好，但那是因为字变得极小，属虚假优势。C 的副标题与徽标是 16px 档，4K 不缩放时物理高度仅 " + mm(16,331) + " mm（估算），基本不可读。",
+  hit:"整块卡片可点，实际命中面积远大于 GUI_HIT_MIN_HEIGHT 44px 下限。但卡片之间的 gap 是死区（契约里 GUI_ROW_GAP = 8 也明确「间隙不命中」），鼠标在网格里移动会有落空感，建议 gap 控制在 12px 以内。",
+  kbd:"可替代但别扭（故「键盘可完全替代」给 4 不是 5）：网格键盘导航需要二维（左右跨卡、上下跨行），LVGL 的 group focus 默认只给线性顺序，要显式配 lv_group_set_wrap 并自定义左右键映射；卡片还必须额外画序号，否则数字直跳无从对应。",
+  cont:"低。卡片栅格与 80x25 字符网格没有结构对应关系，老 TUI 用户要重建心智模型。",
+  risk:["实现成本与字号档位要求明确高于 A/B（多一档 32px + 网格布局 + 二维焦点导航）",
+        "没有 inset 阴影，选中态表达受限，容易和 hover 态混淆（本页已用 accent 加粗描边区分）",
+        "P3 不可达的 DEGRADED 场景下菜单项从 11 缩到 6，网格会剩半行空位，需要专门的空态设计",
+        "中文卡标题长度不均（「Intel FPT 固件读写」对「重启」）会让网格参差，需要截断策略"],
+  lvgl:["原生为主，选中描边需换实现方式","需要三档字号（比 A/B 多约 1792 KB）","不需要图标也能成立"]
+},
+d:{
+  name:"D 「启动器大图标」",
+  tagline:"rEFInd / GRUB 观感 · 居中 3~5 个大图标卡 + 底部说明栏",
+  why:"引导场景的经典范式：首屏只暴露 3~5 个高频入口，其余靠翻页。对「开机只想快速选一项进系统」的用户最省力，鼠标目标也最大。代价是信息量最低 —— 危险项与普通项长得一样醒目，误点风险反而高于 A。",
+  cost:[["LVGL 原生","lv_obj + lv_label + 两色线性渐变背景（本页 d-wrap 用的就是 LVGL bg_grad 支持的两色线性渐变）"],["需要自绘","<b>图标是本风格唯一的大件</b>：需要 5~8 个图标，每个还要 2~3 档尺寸"],["额外资源","两条路：一是 PNG 放 ESP，需引入 PNG 解码器（如 lodepng）并过 AA64 构建；二是预转 lv_image_dsc_t C 数组烘进 .efi，零运行时依赖但吃二进制体积。64x64 @4bpp 估算每个约 2 KB，128x128 约 8 KB"]],
+  font:"三档 32 + 24 + 16（约 " + ((FONT_ROWS[0].kb + FONT_ROWS[1].kb + FONT_ROWS[2].kb) / 1000).toFixed(2) + " MB）外加图标资源。<b>若选 D，首版强烈建议纯文字方块占位</b>（本页就是这么实现的），把图标推到第二个迭代，避免一开工就背上图像解码依赖。",
+  render:"中低。渐变背景每帧要做两色插值（LVGL 原生支持，成本数倍于纯色，但只作用于背景层）；大卡面积大、重绘像素多；无阴影。整体高于 A/B，与 C 相当或略低。",
+  dpi:"大目标 + 32px 标题，4K 下相对可读性是四风格里最好的。若不缩放，5 张卡只占 3840 宽屏中间约 1200 px，视觉上显得空，但文字比其他风格的 16px 小字好读。",
+  hit:"卡片约 232 x 200 设备像素，命中面积最大，鼠标最省力。",
+  kbd:"左右翻页 + Enter 执行，键盘可完全替代且很自然（这正是 rEFInd 的原生交互方式）。代价：数字直跳只覆盖当前盘的可见项（本页 5 项），第 6~11 项要先翻页再跳 —— 键数比 A/B 多，所以 11 项的启动菜单在 D 里更啰嗦。",
+  cont:"低。与 TUI 的行式菜单差异最大；但「启动器」这一屏的定位与 rEFInd 更接近，不算倒退。",
+  risk:["<b>图标是真实成本项</b>：解码依赖 + 多档尺寸 + 视觉一致性设计工作量",
+        "只适合 Launcher 一屏；文件管理 / 文本编辑无法沿用大图标范式，风格会割裂（本页 D 的共享界面实际是 C 的降级版）",
+        "同屏只放 5 项，FPT/AFU 等低频但必要的工具被藏进第二页，可发现性差",
+        "大卡 + 渐变背景在 DEGRADED 下只剩 6 个内置项，首屏会显得很空"],
+  lvgl:["原生 + 图像资源（唯一需要外部解码的风格）","首版建议纯文字方块占位","两色线性渐变 LVGL 原生可做"]
+}
+};
+
+/* ==========================================================================
+   2. 渲染器
+   ========================================================================== */
+var screenEl, viewport, sizer, cursorEl;
+var state = {style:"a", screen:"launcher", res:"1280", zoom:1, cursor:true, fit:"screen"};
+var sel = {launcher:0, files:0};
+var caret = {ln:6, col:12};
+var nav = [];
+var picked = "";
+var confirmBox = false;
+var curFit = 1;
+var scrollMem = {};
+
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function resObj(){ var a = RES.filter(function(x){return x.k === state.res;}); return a[0] || RES[0]; }
+function curFolder(){ return nav[nav.length-1]; }
+function launcherItems(){ return state.style === "d"
+  ? LAUNCH_TOP.map(function(i){ return LAUNCH[i]; }) : LAUNCH; }
+function fileRows(){
+  var rows = [];
+  if (nav.length > 1) rows.push({up:true, n:".."});
+  (curFolder().kids || []).forEach(function(k){ rows.push(k); });
+  var f = curFolder().__f;   /* 过滤串挂在目录节点上：换目录即自动复位，不会带着旧过滤看新目录 */
+  if (f){
+    rows = rows.filter(function(r){ return !r.up && String(r.n).toLowerCase().indexOf(f) >= 0; });
+  }
+  return rows;
+}
+function fileTotal(){ return (curFolder().kids || []).length; }
+function statusText(){
+  var r = resObj();
+  return STATUS.ver + " | " + STATUS.arch + " | " + STATUS.sb + " | " + STATUS.p3
+       + " | " + r.w + "x" + r.h + " | 缩放 " + state.zoom + "x";
+}
+function pickedText(){ return picked ? "已选择：" + picked : "未选择"; }
+/* 与实机 TUI 行为一致：灰显项（disabled，如 arch mismatch）允许被「选中」高亮，
+   但点击 / Enter 不执行 —— LauncherCore.c 里行尾带 " !"、RunItem 对架构不匹配项直接返回。
+   原型若不区分「选中」与「执行」，就会演示出一个实机不存在的动作。 */
+function activateLaunch(i){
+  var it = launcherItems()[i];
+  if (!it) return false;
+  sel.launcher = i;
+  if (it.disabled){
+    picked = it.t + "（已选中，但不可执行 · [arch mismatch]）";
+    confirmBox = false;
+  } else {
+    picked = it.t;
+    confirmBox = !!it.danger;
+  }
+  return true;
+}
+
+/* ---------- 启动器 A ---------- */
+function launA(items, idx){
+  var h = '<div class="scr">'
+    + '<div class="scr-top"><span class="st"><b>EasyEFI 启动菜单</b></span><span class="spacer"></span>'
+    + '<span class="st">' + esc(statusText()) + '</span></div><div class="a-list">';
+  items.forEach(function(it, i){
+    var cl = "a-row" + (it.disabled ? " dis" : (it.danger ? " dgr" : ""));
+    var mk = it.danger ? '<span class="badge d">危险 !</span>'
+             : (it.tag ? '<span class="badge">' + esc(it.tag) + '</span>' : "");
+    h += '<div class="' + cl + '" role="option" data-kind="launch" data-i="' + i + '"'
+       + (i === idx ? ' aria-selected="true"' : '') + '>'
+       + '<span class="no">' + (i+1) + '</span>'
+       + '<span class="nm">' + esc(it.t) + '<span class="sub">' + esc(it.s) + '</span></span>' + mk + '</div>';
+  });
+  h += '</div>';
+  var it = items[idx] || items[0] || {};
+  h += '<div class="a-detail"><b>说明：</b>' + esc(it.s || "") + '</div>'
+    + '<div class="scr-bot"><span class="a-keys">'
+    + '<span class="badge">↑↓ 选择</span><span class="badge">Enter 执行</span>'
+    + '<span class="badge">1-9 直跳</span><span class="badge">a-z 前缀跳</span>'
+    + '<span class="badge">F2 重扫介质</span><span class="badge">F1 键位</span>'
+    + '<span class="badge">Esc 返回 Shell</span></span>'
+    + '<span class="st">' + esc(pickedText()) + '</span></div>';
+  return h + '</div>';
+}
+
+/* 危险确认框：样式无关（只吃 token），四种风格共用 —— 「确认」是交互纪律，不是皮肤。
+   刻意同时出现「危险 / Y / N」文字，不让红与黄单独承载语义（色觉安全）。 */
+function confirmHTML(it){
+  return '<div class="a-dlg"><div class="card"><h4>危险操作确认</h4>'
+       + '<p>即将执行：<b>' + esc(it.t) + '</b><br>' + esc(it.s)
+       + '<br><br>刷写 SPI 闪存有变砖风险。确认已 dump 备份且固件型号完全匹配。</p>'
+       + '<div class="row"><button class="act d" data-act="yes">Y 确认执行</button>'
+       + '<button class="act" data-act="no">N 取消（默认）</button></div></div></div>';
+}
+
+/* ---------- 启动器 B ---------- */
+function launB(items, idx){
+  var h = '<div class="scr"><div class="b-head">EasyEFI 启动菜单 <small>'
+    + esc(statusText()) + '</small></div><div class="b-list">';
+  items.forEach(function(it, i){
+    var cl = "b-row" + (it.disabled ? " dis" : "") + (it.danger ? " dgr" : "");
+    h += '<div class="' + cl + '" role="option" data-kind="launch" data-i="' + i + '"'
+       + (i === idx ? ' aria-selected="true"' : '') + '>'
+       + '<span class="no">' + (i+1) + '.</span><span class="nm">' + esc(it.t) + '</span>'
+       + (it.danger ? '<span class="b-mark">!</span>' : '') + '</div>';
+  });
+  h += '</div><div class="b-body">' + esc((items[idx] || {}).s || "") + '</div>'
+    + '<div class="b-keys"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>'
+    + '<span><kbd>Enter</kbd> 执行</span><span><kbd>Esc</kbd> 返回</span>'
+    + '<span><kbd>F2</kbd> 重扫介质</span><span><kbd>F1</kbd> 帮助</span>'
+    + '<span class="spacer"></span><span>' + esc(pickedText()) + '</span></div></div>';
+  return h;
+}
+
+/* ---------- 启动器 C ---------- */
+function launC(items, idx){
+  var h = '<div class="scr"><div class="scr-top"><span class="st"><b>EasyEFI 工具集</b></span>'
+    + '<span class="spacer"></span><span class="st"><span class="dot"></span> '
+    + esc(statusText()) + '</span></div>'
+    + '<div class="c-head"><span class="title">选择工具</span>'
+    + '<span class="st">共 ' + items.length + ' 项 · 危险项已红标</span></div><div class="c-grid">';
+  items.forEach(function(it, i){
+    var cl = "c-card" + (it.disabled ? " dis" : "") + (it.danger ? " dgr" : "");
+    var dc = it.danger ? "r" : (it.disabled ? "g" : "");
+    h += '<div class="' + cl + '" role="option" data-kind="launch" data-i="' + i + '"'
+       + (i === idx ? ' aria-selected="true"' : '') + '>'
+       + '<span class="no">' + (i+1) + '</span>'
+       + '<span class="nm">' + esc(it.t) + '</span><span class="sub">' + esc(it.s) + '</span>'
+       + '<span class="ft"><span class="dot ' + dc + '"></span><span class="badge'
+       + (it.danger ? ' d' : '') + '">'
+       + esc(it.disabled ? "不可用" : (it.danger ? "危险" : (it.tag || "可用")))
+       + '</span></span></div>';
+  });
+  h += '</div><div class="scr-bot"><span class="a-keys">'
+    + '<span class="badge">↑↓←→ 移动</span><span class="badge">Enter 执行</span>'
+    + '<span class="badge">数字 / 字母 直跳</span><span class="badge">F1 键位</span>'
+    + '<span class="badge">Esc 返回</span></span><span class="st">'
+    + esc(pickedText()) + '</span></div></div>';
+  return h;
+}
+
+/* ---------- 启动器 D ---------- */
+function launD(items, idx){
+  var h = '<div class="scr"><div class="d-wrap">'
+    + '<div class="d-top"><span class="badge a">' + esc(STATUS.ver) + '</span>'
+    + '<span class="badge">' + esc(STATUS.arch) + '</span>'
+    + '<span class="badge">' + esc(STATUS.sb) + '</span>'
+    + '<span class="badge"><span class="dot"></span> ' + esc(STATUS.p3) + '</span></div>'
+    + '<div class="d-plate">';
+  items.forEach(function(it, i){
+    h += '<div class="d-card" role="option" data-kind="launch" data-i="' + i + '"'
+       + (i === idx ? ' aria-selected="true"' : '') + '>'
+       + '<span class="no">' + (i+1) + '</span>'
+       + '<span class="d-ico">' + esc(it.n || "?") + '</span>'
+       + '<span class="nm">' + esc(it.t) + '</span>'
+       + '<span class="sub">' + esc(it.tag || "") + '</span></div>';
+  });
+  var it = items[idx] || {};
+  h += '</div><div class="d-nav"><button class="act" data-act="page-prev">← 上一页</button>'
+    + '<button class="act" data-act="page-next">下一页 →</button></div>'
+    + '<div class="d-foot"><b>' + esc(it.t || "") + '</b><br>' + esc(it.s || "")
+    + '<br><span class="st">' + esc(pickedText())
+    + ' · <b>← →</b> 翻页 · <b>Enter</b> 执行 · <b>1-9</b> 直跳 · <b>F1</b> 键位'
+    + '<br>图标为纯文字方块占位（真实图标需额外烘焙资源）</span></div></div></div>';
+  return h;
+}
+
+/* ---------- 文件管理（一份 DOM，所有风格共用） ---------- */
+function filesHTML(){
+  var folder = curFolder(), idx = sel.files, rows = fileRows();
+  if (idx >= rows.length){ sel.files = idx = Math.max(0, rows.length - 1); }  /* 过滤后行数变少：选中钳回末行 */
+  var h = '<div class="scr"><div class="scr-top"><span class="st"><b>文件管理器</b> · '
+    + esc(folder.n) + '</span><span class="spacer"></span><span class="st">'
+    + esc(statusText()) + '</span></div><div class="f-crumb">';
+  nav.forEach(function(nd, i){
+    h += (i ? '<span>/</span>' : '') + '<span class="' + (i === nav.length-1 ? "cur" : "cr")
+       + '" data-act="crumb" data-i="' + i + '">' + esc(nd.n) + '</span>';
+  });
+  h += '<span class="spacer"></span><span>'
+    + esc(folder.fs || (((folder.kids || []).length) + " 项")) + '</span></div>';
+  h += '<div class="f-split"><div class="f-left"><div class="f-list">';
+  rows.forEach(function(r, i){
+    if (r.up){
+      h += '<div class="f-row" role="option" data-kind="enter" data-i="' + i + '"'
+         + (i === idx ? ' aria-selected="true"' : '')
+         + '><span class="no">' + (i+1) + '</span><span class="ic">^</span><span class="nm">..</span>'
+         + '<span class="sz">返回上级</span></div>';
+      return;
+    }
+    h += '<div class="f-row' + (r.dir ? " dir" : "") + '" role="option" data-kind="enter" data-i="'
+       + i + '"' + (i === idx ? ' aria-selected="true"' : '') + '>'
+       + '<span class="no">' + (i+1) + '</span>'
+       + '<span class="ic">' + (r.dir ? "[D]" : "[F]") + '</span>'
+       + '<span class="nm">' + esc(r.n) + '</span><span class="sz">'
+       + esc(r.dir ? (((r.kids || []).length) + " 项") : (r.sz || "--")) + '</span></div>';
+  });
+  h += '</div><div class="f-filter"><span>过滤</span><span class="in">'
+    + (folder.__f ? esc(folder.__f) + '<span class="cur">|</span>'
+       : (folder.__fon ? '<span class="cur">|</span>' : "_")) + '</span>'
+    + '<span>' + (folder.__fon
+        ? ((folder.__f ? rows.length + " / " + fileTotal() + " 项匹配" : "全部") + " · <b>字母属过滤串</b> · Esc 退出")
+        : "<b>/</b> 进入过滤 · 字母 = 前缀跳转 · <b>F9</b> 排序")
+    + '</span></div></div>';
+  var cur = rows[idx] || rows[0] || {n:"--"};
+  h += '<div class="f-right"><div class="kv">'
+    + '<b>名称</b><span>' + esc(cur.n) + '</span>'
+    + '<b>类型</b><span>' + (cur.up ? "父目录" : (cur.dir ? "目录" : "文件")) + '</span>'
+    + '<b>大小</b><span>' + esc((cur.dir || cur.up) ? "--" : (cur.sz || "--")) + '</span>'
+    + '<b>路径</b><span>' + esc(navPath(cur)) + '</span>'
+    + '<b>时间</b><span>2026-12-01 23:26</span>'
+    + '<b>属性</b><span>READ | WRITE</span></div>'
+    + '<div class="f-prev">' + esc(cur.up ? "(返回上级目录)" : (cur.dir ? listHead(cur) : headOf(cur.n)))
+    + '</div><div class="f-actbar">'
+    + '<button class="act pri" data-act="run">Enter 执行</button>'
+    + '<button class="act" data-act="edit">F4 编辑</button>'
+    + '<button class="act" data-act="copy">F5 复制</button>'
+    + '<button class="act d" data-act="del">F8 删除</button>'
+    + '<button class="act" data-act="sh">F10 嵌套 Shell</button></div></div></div>';
+  h += '<div class="scr-bot"><span class="a-keys"><span class="badge wn">滚轮 = 浏览器演示项</span>'
+    + '<span class="badge">按住拖动可滚动</span><span class="badge">点击目录进入</span>'
+    + '<span class="badge">↑↓ 选择</span><span class="badge">Backspace 上级</span></span><span class="st">'
+    + esc(pickedText()) + '</span></div></div>';
+  return h;
+}
+function navPath(node){
+  var p = nav.map(function(x){ return x.n; }).join("/");
+  return (node && node.n && !node.up) ? p + "/" + node.n : p;
+}
+function headOf(name){
+  if (/launcher\.json$/.test(name))
+    return '{\n  "title": "EasyEFI Work Toolkit",\n  "version": "1.0.0",\n  "skip_timeout": 2,\n  "items": [ ... 9 items ]\n}';
+  if (/\.nsh$/.test(name))
+    return 'echo -off\nmap -r\nfs1:\\EFI\\Tools\\fpt.efi -d fs2:\\payloads\\bios-backup.bin\n';
+  if (/\.md$/.test(name))
+    return '# ' + name.replace(/\.md$/, "") + '\n\n本镜像未签名，需关闭 Secure Boot。\nBitLocker 用户请先确认恢复密钥在手。';
+  if (/\.(iso|bin|efi)$/.test(name))
+    return '000000  4d 5a 90 00 03 00 00 00  04 00 00 00 ff ff 09 00  |MZ..............|\n000010  b8 00 00 00 00 00 00 00  40 00 00 00 00 00 00 00  |........@.......|';
+  return '(无法预览该文件类型)';
+}
+function listHead(cur){
+  var ks = (cur.kids || []).slice(0, 6).map(function(k){
+    return (k.dir ? "  " + k.n + "/" : "  " + k.n) + "   " + (k.sz || ((k.kids||[]).length + " 项"));
+  });
+  return ks.join("\n") || "  (空目录)";
+}
+
+/* ---------- 文本编辑（一份 DOM，所有风格共用） ---------- */
+function editorHTML(){
+  var h = '<div class="scr"><div class="scr-top"><span class="st"><b>Editor</b> · UTF-8 文本模式</span>'
+    + '<span class="spacer"></span><span class="st">' + esc(statusText()) + '</span></div><div class="e-tabbar">';
+  var tabs = [{file:EDIT.file, dirty:true}, {file:"DATA (P3)/launcher.json", dirty:false},
+              {file:"DATA (P3)/scripts/fpt.nsh", dirty:false}];
+  tabs.forEach(function(t, i){
+    h += '<span class="e-tab" role="tab" data-kind="tab" data-i="' + i + '"'
+       + (i === 0 ? ' aria-selected="true"' : '') + '>'
+       + esc(t.file.split("/").pop()) + (t.dirty ? ' <span class="dirty">●</span>' : '') + '</span>';
+  });
+  h += '</div><div class="e-body"><div class="e-gut">';
+  EDIT.lines.forEach(function(_, i){
+    h += '<i' + (i === caret.ln ? ' class="on"' : '') + '>' + (i+1) + '</i>';
+  });
+  h += '</div><div class="e-code">';
+  EDIT.lines.forEach(function(l, i){
+    h += '<span class="ln' + (i === caret.ln ? ' on' : '') + '" data-act="caret" data-i="' + i + '">'
+       + (esc(l) || "&nbsp;") + '</span>';
+  });
+  h += '</div></div><div class="e-status"><span class="on">' + esc(EDIT.file) + '</span>'
+    + '<span class="pos">行 ' + (caret.ln+1) + '，列 ' + caret.col + '</span>'
+    + '<span>共 ' + EDIT.lines.length + ' 行</span><span>' + editBytes() + ' 字节 · UTF-8 · LF</span>'
+    + '<span class="' + (EDIT.dirty ? "on" : "") + '">' + (EDIT.dirty ? "已修改 ● 未保存" : "已保存") + '</span>'
+    + '<span class="spacer"></span><span>' + esc(pickedText()) + '</span></div>'
+    + '<div class="e-help"><span class="badge">F2 保存</span><span class="badge">F3 查找</span>'
+    + '<span class="badge">F5 另存为</span><span class="badge">F6 跳行</span>'
+    + '<span class="badge">F7 撤销</span><span class="badge">F10 退出</span>'
+    + '<span>中文由烘焙位图字体渲染，不再是 TUI 的 ? 占位符</span></div></div>';
+  return h;
+}
+
+/* ---------- 现有 TUI 对照 ---------- */
+function tuiRow(l, cw, ch, fs){
+  var full = (l && (l.c === "sel" || l.c === "bar"));
+  var txt = l ? l.t : "";
+  if (full){ txt = (txt + "                                                              ").slice(0, 80); }
+  var s = '<div class="r' + (l ? " " + l.c : "") + '" style="height:' + ch + 'px;line-height:' + ch + 'px">';
+  for (var i = 0; i < 80; i++){
+    var c = i < txt.length ? txt.charAt(i) : " ";
+    s += '<i style="width:' + cw + 'px;font-size:' + fs + 'px">'
+       + esc(c === " " ? " " : c) + '</i>';
+  }
+  return s + '</div>';
+}
+function tuiHTML(){
+  var r = resObj(), CW = 8, CH = 16, realW = 80*CW, realH = 25*CH;
+  if (state.fit === "read"){
+    /* 便于阅读：把字符格放大到可读尺寸（每格 14x28 设备像素，fit 固定为 1），
+       并明确标注这是放大预览、不是实机观感。 */
+    var cw = 14, ch = 28, body = "";
+    for (var i = 0; i < 25; i++) body += tuiRow(TUI_LINES[i], cw, ch, 23);
+    return '<div class="tui" style="width:' + (80*cw) + 'px">' + body + '</div>'
+      + '<div class="tui-cap2">放大预览 x' + (cw/CW) + '（实机每字符 ' + CW + 'x' + CH
+      + ' 设备像素，在 ' + r.w + 'x' + r.h + ' 上只占 ' + realW + 'x' + realH + '）</div>';
+  }
+  /* 适应屏幕：按真实设备像素摆位，直观展示「文本网格只占帧缓冲一角」 */
+  var body2 = '<div class="tui" style="width:' + realW + 'px;height:' + realH + 'px">';
+  for (var j = 0; j < 25; j++) body2 += tuiRow(TUI_LINES[j], CW, CH, 13);
+  body2 += '</div>';
+  var cap = '<div class="tui-cap" style="left:' + (realW + 12) + 'px;top:' + (r.h > 1200 ? 40 : 0)
+    + 'px">红色虚线框 = 现有 ConOut TUI 在 GOP 帧缓冲上的真实占位：'
+    + '80x25 字符 x 8x16 像素 = ' + realW + 'x' + realH + ' 设备像素，'
+    + '不随 ' + r.w + 'x' + r.h + ' 放大 —— 这正是「实机 4K 下每字符仅约 8px、几乎不可读」的根因。'
+    + '<br>每格已按 8x16 设备像素逐字符定宽，不是字号近似；缩放到 100% 预览即为实机观感。'
+    + '<br>菜单文案取自 LauncherCore.c 与 launcher.example.json（行序与选中行为示意）；'
+    + 'desc 行的 ? 是 design.md D7 记录的中文占位符现状。'
+    + '<br>切到「便于阅读」可放大查看逐行内容。</div>';
+  return body2 + '<div class="tui-real" style="width:' + realW + 'px;height:' + realH + 'px"></div>' + cap;
+}
+
+/* ==========================================================================
+   3. 主渲染 + 适配缩放
+   ========================================================================== */
+function rememberScroll(){
+  [".a-list", ".b-list", ".c-grid", ".f-list", ".e-code", ".d-plate"].forEach(function(s){
+    var el = screenEl.querySelector(s);
+    if (el) scrollMem[s] = el.scrollTop;
+  });
+}
+function restoreScroll(){
+  Object.keys(scrollMem).forEach(function(s){
+    var el = screenEl.querySelector(s);
+    if (el) el.scrollTop = scrollMem[s];
+  });
+}
+function render(){
+  rememberScroll();
+  var r = resObj();
+  screenEl.setAttribute("data-style", state.style);
+  screenEl.setAttribute("data-screen", state.screen);
+  screenEl.style.setProperty("--z", state.zoom);
+  screenEl.style.width = r.w + "px";
+  screenEl.style.height = r.h + "px";
+
+  var inner;
+  if (state.screen === "launcher"){
+    var items = launcherItems();
+    var i0 = Math.max(0, Math.min(sel.launcher, items.length - 1));
+    if (state.style === "a") inner = launA(items, i0);
+    else if (state.style === "b") inner = launB(items, i0);
+    else if (state.style === "c") inner = launC(items, i0);
+    else inner = launD(items, i0);
+    if (confirmBox && items[i0] && items[i0].danger) inner += confirmHTML(items[i0]);
+  } else if (state.screen === "files"){
+    inner = filesHTML();
+  } else if (state.screen === "editor"){
+    inner = editorHTML();
+  } else {
+    inner = tuiHTML();
+  }
+  screenEl.innerHTML = inner;
+  /* innerHTML 会清掉子节点：常驻的指针、type-ahead 回显、帮助层必须挂回，
+     否则"看不见鼠标时纯键盘走完"会在第一次重绘后失去回显。 */
+  screenEl.appendChild(cursorEl);
+  if (echoEl) screenEl.appendChild(echoEl);
+  if (helpEl) screenEl.appendChild(helpEl);
+  restoreScroll();
+
+  /* 适配：设备像素 / 视口宽，保证 4K 的「小」被如实呈现 */
+  var availW = Math.max(320, viewport.clientWidth - 30);
+  var fit = Math.min(availW / r.w, 760 / r.h);
+  var boxW = r.w, boxH = r.h;
+  if (state.screen === "tui" && state.fit === "read"){
+    /* 对照屏的阅读模式：脱离分辨率画布，按 80x14 / 25x28 的放大网格排版，
+       否则 3840 宽的画布会留下一大片无意义的横向滚动空白。 */
+    boxW = 80*14; boxH = 25*28; fit = Math.min(availW / boxW, 1);
+  } else if (state.fit === "read"){
+    /* 便于阅读：把正文放大到约 13 CSS px 再截断，不改变布局内部的相对关系 */
+    var want = 13;
+    var mag = Math.max(1, Math.min(4, want / (24 * state.zoom * fit)));
+    fit = Math.min(fit * mag, 1.4);
+  }
+  curFit = fit;
+  screenEl.style.width = boxW + "px";
+  screenEl.style.height = boxH + "px";
+  screenEl.style.transform = "scale(" + fit + ")";
+  sizer.style.width = Math.round(boxW * fit) + "px";
+  sizer.style.height = Math.round(boxH * fit) + "px";
+  screenEl.classList.toggle("cursor-off", !state.cursor);
+  screenEl.setAttribute("data-hover", "0");
+  updateCursor();
+  renderInfo(r, fit);
+  renderEval();
+  renderStageTitle();
+}
+function renderStageTitle(){
+  document.getElementById("stageSub").textContent = " · " + STYLE_NAME[state.style]
+    + " / " + SCREEN_NAME[state.screen] + (state.style === "a" ? "（推荐默认）" : "");
+}
+function renderInfo(r, fit){
+  var base = 24 * state.zoom;
+  var phys = mm(base, r.ppi);
+  var rel = state.zoom * 1280 / r.w;      /* 相对 1280x800 基准档的视觉尺寸比例 */
+  var cls = rel >= 0.92 ? "" : (rel >= 0.7 ? "warn" : "bad");
+  var msg = rel >= 0.92 ? "视觉尺寸不低于 1280x800 基准档"
+          : (rel >= 0.7 ? "偏小：建议 +0.5x，或改用运行时 TTF"
+                        : "严重偏小 —— 这就是 LVGL 无自动 DPI 的后果");
+  var out = '<span>GOP 帧缓冲 <b class="mono">' + r.w + 'x' + r.h + '</b>（典型 ' + r.label
+    + '，约 <b class="mono">' + r.ppi + ' PPI</b>）</span>';
+  if (state.screen === "tui"){
+    /* 现有 TUI 的字模尺寸由固件决定，与本页的缩放档位无关 —— 必须说明，否则评审会误读 */
+    var tw = 640, th = 400;   /* 80 列 x 8 px, 25 行 x 16 px */
+    out += '<span>文字模式 <b class="mono">80x25</b> 字符 / 字模 <b class="mono">8x16</b> 设备像素</span>'
+      + '<span>网格占帧缓冲 <b class="mono">' + tw + 'x' + th + '</b> = 宽度 <b class="mono">'
+      + Math.round(tw / r.w * 100) + '%</b></span>'
+      + '<span>整屏物理尺寸估算 <b class="' + (r.ppi > 200 ? "bad" : "") + '">' + mm(tw, r.ppi)
+      + ' x ' + mm(th, r.ppi) + ' mm</b>' + (r.ppi > 200 ? '（整屏能塞进一张银行卡）' : '') + '</span>'
+      + '<span>预览缩放 <b class="mono">' + Math.round(fit * 100) + '%</b></span>'
+      + '<span class="nt">本屏<em>不受「缩放档位」影响</em>：ConOut 字形固定 8x16，档位是 LVGL 层的'
+      + '布局倍数，两者不在同一条管线上。换分辨率只改变同一块 640x400 区域的物理大小 —— '
+      + '这正是首版要解决的可读性问题本身。</span>';
+  } else {
+    out += '<span>缩放档位 <b class="mono">' + state.zoom + 'x</b> → 正文 <b class="mono">' + base
+      + '</b> 设备像素</span>'
+      + '<span>物理字高估算 <b class="mono">' + phys + ' mm</b></span>'
+      + '<span>相对 1280 基准 <b class="' + cls + '">' + Math.round(rel * 100) + '%</b> — <span class="'
+      + cls + '">' + msg + '</span></span>'
+      + '<span>预览缩放 <b class="mono">' + Math.round(fit * 100) + '%</b></span>'
+      + '<span>首版字号档 <b class="mono">' + fontsOf(state.style) + '</b></span>';
+    if (state.screen === "files"){
+      out += '<span class="nt"><em>滚轮只在本页有效</em>：UEFI AbsolutePointer / SimplePointer 的返回值里没有'
+        + '滚轮字段，LVGL 9.2.2 的 lv_indev_data_t 也只有 point / key / btn_id / enc_diff / state（见 '
+        + 'third_party/lvgl/src/indev/lv_indev.h）。实机滚动 = POINTER indev 的按住拖动（LVGL 原生 scroll）'
+        + '+ 键盘 ↑↓，必要时在滚动条两端自绘 ± 按钮。</span>';
+    }
+    if (state.screen === "editor"){
+      out += '<span class="nt">行号栏与脏标记都是 lv_label + 边框，无额外资源；'
+        + '<em>等宽中文对齐不做保证</em>：位图字体档内每个字宽一致（全角），但 ASCII 仍是半宽，'
+        + '所以列号按字符数计、不按像素计，实机不要指望方块对齐。</span>';
+    }
+  }
+  document.getElementById("stageInfo").innerHTML = out;
+}
+function fontsOf(st){ return (st === "a" || st === "b") ? "16px + 24px" : "16px + 24px + 32px"; }
+function renderEval(){
+  var e = EVAL[state.style], h = "";
+  h += '<h3>' + e.name + '<span class="tag">' + e.tagline + '</span></h3>';
+  h += '<p>' + e.why + '</p>';
+  h += '<div class="box"><div class="kv"><b>实现成本</b><span>';
+  e.cost.forEach(function(c){
+    var kcls = c[0] === "额外资源" ? "o" : (c[0] === "需要自绘" ? "r" : "g");
+    h += '<div><span class="chip ' + kcls + '">' + c[0] + '</span>' + c[1] + '</div>';
+  });
+  h += '</span></div></div>';
+  h += '<div class="box"><div class="kv"><b>字库档位</b><span>' + e.font + '</span></div></div>';
+  h += '<div class="box"><div class="kv"><b>软渲染开销</b><span>' + e.render + '</span></div></div>';
+  h += '<div class="box ' + ((state.style === "a" || state.style === "d") ? "good" : "warn")
+     + '"><div class="kv"><b>高分屏可读</b><span>' + e.dpi + '</span></div></div>';
+  h += '<div class="box"><div class="kv"><b>鼠标命中区</b><span>' + e.hit + '</span></div></div>';
+  h += '<div class="box"><div class="kv"><b>键盘可替代</b><span>' + e.kbd + '</span></div></div>';
+  h += '<div class="box"><div class="kv"><b>TUI 连续性</b><span>' + e.cont + '</span></div></div>';
+  h += '<div class="box risk"><b>风险点</b><ul>'
+     + e.risk.map(function(x){ return "<li>" + x + "</li>"; }).join("") + '</ul></div>';
+  h += '<div class="box"><b>LVGL 落地要点</b><ul>'
+     + e.lvgl.map(function(x){ return "<li>" + x + "</li>"; }).join("") + '</ul></div>';
+  h += '<div class="box"><b>位图字体体积估算（3500 常用字）</b>' + fontTable() + FONT_NOTE + '</div>';
+  document.getElementById("evalBox").innerHTML = h;
+}
+function renderMatrix(){
+  var keys = ["a","b","c","d"], h;
+  h = '<thead><tr><th>维度</th>' + keys.map(function(k){
+      return '<th>' + STYLE_NAME[k] + (k === "a" ? ' <span class="best">(推荐默认)</span>'
+           : (k === "b" ? ' <span class="best">(熟悉度备选)</span>' : '')) + '</th>';
+    }).join("") + '</tr></thead><tbody>';
+  DIMS.forEach(function(d, i){
+    h += '<tr><td class="dim">' + d + '</td>' + keys.map(function(k){
+      var s = SCORES[k][i];
+      return '<td class="barcell"><div class="barn">' + s + ' / 5</div>'
+           + '<div class="sbar s' + s + '"><i style="width:' + (s/5*100) + '%"></i></div></td>';
+    }).join("") + '</tr>';
+  });
+  var tot = {}, mx = 0;
+  keys.forEach(function(k){ tot[k] = SCORES[k].reduce(function(x,y){ return x+y; }, 0);
+    if (tot[k] > mx) mx = tot[k]; });
+  h += '<tr class="total"><td>合计（满分 40）</td>' + keys.map(function(k){
+      return '<td class="' + (tot[k] === mx ? "best" : "") + '">' + tot[k] + ' / 40</td>';
+    }).join("") + '</tr></tbody>';
+  document.getElementById("matrix").innerHTML = h;
+  document.getElementById("matrixNote").innerHTML =
+      '评分口径：成本类维度 5 = 最省（工作量 / 体积最小），开销类 5 = 最低，能力类 5 = 最好。'
+    + '所有分数为基于 LVGL v9.2.2 能力边界与本仓库实机经验的<b>估算</b>，非实测；'
+    + '合计仅用于排序，不构成唯一判据。';
+}
+function renderVerdict(){
+  document.getElementById("verdict").innerHTML =
+    '<p class="big"><b>结论：首版做 A「高对比极简」作为默认皮肤；B「固件经典」作为同一套控件树的第二套 token（不是第二套界面）；C / D 列为后续皮肤，不进首版。</b></p>'
+  + '<h3>为什么是 A，而不是更好看的 C / D</h3><ul>'
+  + '<li><b>易用性优先</b>：A 是唯一在「看得清（24px 正文）/ 点得准（56px 整行命中，= GuiViewRowHeightForFont(24)）/ 键盘能全程替代」'
+  + '三项同时拿 5 分的方案，且命中区没有卡片 gap 死区、没有二维导航负担。</li>'
+  + '<li><b>实现风险最低</b>：A 全部落在 lv_obj + lv_label 原生能力内，圆角设 0、无阴影、无图标、无渐变，'
+  + '一次性把「软渲染开销 / 烘焙资源 / AA64 构建」三个不确定性归零。首版要抢的是实机可用性，不是好看。</li>'
+  + '<li><b>降级路径可用</b>：A 只依赖两档字号，且不依赖 P3 —— 一旦 ntfs3g 加载失败进 DEGRADED，'
+  + '中文菜单仍然完整。C 需要三档、D 需要图标资源，都会把降级场景变成「读不到字体/图 = 界面塌掉」。</li>'
+  + '<li>C 的增量成本：多烘 32px 档（约 1792 KB）、网格重排耗时、二维键盘焦点要自己配、'
+  + 'LVGL v9 无 inset 阴影导致选中态要换成加粗边框（会抖 1px）。'
+  + 'D 的增量成本：PNG 解码依赖或 C 数组烘焙，且大图标范式只覆盖 Launcher 一屏，与文件管理/编辑风格割裂。'
+  + '<b>这些不是做不出来，而是首版不该付的钱。</b></li></ul>'
+  + '<h3>需要哪几档字号（首版明确清单）</h3><ul>'
+  + '<li><b>24px 主档（必须）</b>：正文、菜单项。3500 字 @4bpp 约 '
+  + '<span class="accent mono">1008 KB</span>，算式 3500 x 24 x 24 x 0.5 B。必须烘进 .efi 或放 ESP，不放 P3。</li>'
+  + '<li><b>16px 副档（必须）</b>：状态栏、键位条、副标题、文件大小。约 '
+  + '<span class="accent mono">448 KB</span>，算式 3500 x 16 x 16 x 0.5 B。</li>'
+  + '<li><b>32px 首版不烘</b>（约 1792 KB）：A/B 的视觉层级靠边框与留白，不靠更大字号。'
+  + '只有改选 C/D，或运行时 TTF 验证不过时才需要补这一档。</li>'
+  + '<li>首版字体总计约 <span class="accent">1.45 MB</span>（两档 @4bpp）。'
+  + '若接受 1bpp 无灰度边缘可减半到约 728 KB，但 16px 档会明显发毛刺，不推荐。</li>'
+  + '<li>两档就是 docs/lvgl-gui-design.md <b>D10</b> 定的档位（16 + 24，32px 只给标题按需再加），'
+  + '本页没有另起结论 —— 需要评审确认的是「是否给 C/D 破例加 32px」。</li>'
+  + '<li>降级链要在界面上<b>可见</b>：GuiView.h 已有 GUI_FONT_CJK_BAKED / GUI_FONT_CJK_VECTOR'
+  + '（退回 LVGL 自带 simsun_16_cjk，字集有限）/ GUI_FONT_ASCII_ONLY（中文变占位）三态。'
+  + '建议状态栏固定放一枚字体来源徽标，别让用户以为「字变方块」是渲染 bug ——'
+  + '这正是现有 TUI 里 design.md D7 那个 ? 占位符的老问题在新界面上的复发点。</li></ul>'
+  + '<h3>4K 怎么办（LVGL 无自动 DPI，必须显式决策）</h3>'
+  + '<table class="tbl"><thead><tr><th>策略</th><th>做法</th><th>代价 / 风险</th><th>建议</th></tr></thead><tbody>'
+  + '<tr><td><b>S1 降 GOP 模式</b></td><td>启动时优先选 1920x1080，不追求原生 4K</td>'
+  + '<td>依赖固件提供该模式；非原生分辨率由面板缩放，字边缘略糊</td>'
+  + '<td class="accent">首版主策略：最省事，立刻可读</td></tr>'
+  + '<tr><td><b>S2 缩放档位 2x</b></td><td>保持 3840x2160，布局参数（命中区 / 内边距 / 字号）统一 x2</td>'
+  + '<td>位图字体不能缩放 → 需再烘 48px 档约 ' + fontKB(48,4) + ' KB，或换运行时 TTF；同屏条目数减半</td>'
+  + '<td>作为「必须原生 4K」时的备选，与 TTF 实验一起做</td></tr>'
+  + '<tr><td><b>S3 逻辑视口上采样</b></td><td>LVGL 仍按 1920x1080 渲染，提交时按整数 2x 放大 Blt 到 4K 帧缓冲</td>'
+  + '<td>多一次全屏放大 Blt（4K 32bpp 一帧约 32 MB 写入，估算）；1.5x 等非整数倍会有锯齿</td>'
+  + '<td>需要「一份布局适配所有屏」时才用，实现量最大</td></tr></tbody></table>'
+  + '<ul><li>缩放档位要做成<b>可现场改的配置项</b>（launcher.json 或 Boot 变量），不要编译期写死：'
+  + '实机面板 PPI 无法预知，必须留给用户现场调。</li>'
+  + '<li>默认策略建议按 GOP 水平分辨率自动选档：<span class="mono">&lt;1600 → 1x，1600~2560 → 1.5x，'
+  + '&gt;2560 → 2x</span>，并允许用户覆盖。</li>'
+  + '<li>把控制条切到 3840x2160 + 1x，「相对 1280 基准 33%」就是全部后果 —— '
+  + '不做档位策略，等于把现有 TUI 的「4K 下每字符 8px」问题原样搬进图形界面重演一遍。</li></ul>'
+  + '<h3>B 为什么保留、以及怎么低成本保留</h3>'
+  + '<p>B 的价值是「固件用户熟悉度」（矩阵里 TUI 连续性唯一 5/5）。本原型的共享界面'
+  + '（文件管理 / 文本编辑）已经是「同一份 DOM + 换 token」，落到 LVGL 也应当是'
+  + '<b>同一棵控件树 + 两套 lv_theme / 样式表</b>：A 与 B 的差异只在 --bg / --accent / --hit '
+  + '和顶底条排版，约 40 行样式差异，不是两套代码。唯一必须照抄的纪律是 '
+  + '<b>B 的高亮条不铺满整行（右侧留 1 列）</b>，依据 docs/integration-findings.md C2 与 '
+  + 'TuiTheme.h 的 bit7 约束，原因已写在本页 CSS 的 .b-row 注释里。</p>'
+  + '<h3>首版明确不做（防范围膨胀）</h3>'
+  + '<ul><li>背景模糊 / 玻璃拟态 —— LVGL v9.2 没有该能力，设计稿出现「毛玻璃」即为不可实现</li>'
+  + '<li>阴影（含卡片投影）—— 可做但软渲染开销明显，且在纯黑 / 深蓝底上收益几乎不可见</li>'
+  + '<li>图标资源、动画过渡、主题切换市场、多语言（先只做中文 + ASCII 兜底）</li>'
+  + '<li>自动 DPI —— 不做猜测，只做显式档位 + 用户可覆盖</li></ul>'
+  + '<h3>原型里哪些效果 LVGL 实现不了 / 有代价（评审时请以此为准，均已核对 vendored 源码）</h3>'
+  + '<ul>'
+  + '<li><b>能实现（原生）</b>：纯色与半透明纯色（bg_opa）、1~2px 边框、圆角与弧边抗锯齿、两色线性渐变'
+  + '（LV_STYLE_BG_GRAD，lv_style.h:233）、位图字体与运行时 TTF（本仓库 lv_conf.h 已置 '
+  + 'LV_USE_TINY_TTF 1）、滚动容器与滚动条、按下 / 悬停态（LV_STATE_HOVERED，lv_obj.h:52）、'
+  + '键盘焦点与环绕（lv_group_focus_next / lv_group_set_wrap，lv_group.h:116/173）</li>'
+  + '<li><b>实现不了</b>：背景模糊 / 玻璃拟态（全仓 grep "blur" 只命中阴影核，无 backdrop 模糊原语）、'
+  + 'CSS filter、box-shadow 的 inset 语义（本页顶栏高亮 / 编辑器当前行已全部改用 border-left 表达）、'
+  + '字号任意缩放（位图字体只有烘过的档位）、以及<b>滚轮事件</b>：lv_indev_data_t 只有 '
+  + 'point / key / btn_id / enc_diff / state（lv_indev.h:52-57），UEFI AbsolutePointer 同样没有滚轮字段</li>'
+  + '<li><b>有代价（能做但要付钱）</b>：阴影 —— LV_STYLE_SHADOW_* 存在，但 lv_conf 默认'
+  + ' LV_DRAW_SW_SHADOW_CACHE_SIZE = 0，每个阴影每帧重算高斯核（开缓存要付出 size^2 RAM）；'
+  + '整对象半透明 —— 只有 opa_layered 才会连子对象一起压暗，而 lv_obj_style.c:967 见到它非 COVER'
+  + '就把对象切成 LV_LAYER_TYPE_SIMPLE（离屏层合成），故本页的「不可用」态一律用淡色而非 opacity；'
+  + '大面积渐变（两色逐行插值）、位图字体多档烘焙体积、图标资源（LV_USE_LODEPNG 当前为 0，'
+  + '开 PNG 解码要改 lv_conf 并新增 host 构建依赖）、4K 全屏重绘带宽、缩放档位对字号的连带需求</li>'  + '<li><b>本页自定义光标不算新增成本</b>：EasyEfiPkg/Library/LvglInputLib/CursorArrow.c 已自带'
+  + ' 24x24 ARGB8888 手写掩码挂 lv_indev_set_cursor()。要照抄的只有它的约束：LVGL 每帧把光标'
+  + '<b>左上角</b>钉在指针坐标，故箭尖必须在像素 (0,0) —— 本页的 CSS 光标同样以左上角为热区</li>'
+  + '<li><b>实机滚动方案</b>：POINTER indev 的按住拖动（lv_indev_set_scroll_limit / scroll_throw）'
+  + '+ 键盘 ↑↓ / PgUp / PgDn，必要时在滚动条两端自绘 ± 按钮；不要把「滚轮」写进键位条文案</li>'
+  + '</ul>';
+}
+
+/* ==========================================================================
+   4. 交互
+   ========================================================================== */
+function initSegs(){
+  var defs = [
+    ["segStyle", [["a","A 高对比极简"],["b","B 固件经典"],["c","C 卡片栅格"],["d","D 大图标"]], "style"],
+    ["segScreen", [["launcher","启动器"],["files","文件管理"],["editor","文本编辑"],["tui","现有 TUI 对照"]], "screen"],
+    ["segRes", [["1280","1280x800"],["1920","1920x1080"],["3840","3840x2160"]], "res"],
+    ["segZoom", [["1","1x"],["1.5","1.5x"],["2","2x"]], "zoom"],
+    ["segFit", [["screen","适应屏幕"],["read","便于阅读"]], "fit"]
+  ];
+  defs.forEach(function(d){
+    var el = document.getElementById(d[0]), h = "";
+    var cur = String(state[d[2]]);
+    d[1].forEach(function(o){
+      h += '<button type="button" data-v="' + o[0] + '" aria-pressed="'
+         + (cur === o[0] ? "true" : "false") + '">' + o[1] + '</button>';
+    });
+    el.innerHTML = h;
+    el.addEventListener("click", function(ev){
+      var b = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+      if (!b) return;
+      var v = b.getAttribute("data-v");
+      state[d[2]] = (d[2] === "zoom") ? parseFloat(v) : v;
+      if (d[2] === "res" || d[2] === "zoom") sel.files = 0;
+      [].forEach.call(el.querySelectorAll("button"), function(x){
+        x.setAttribute("aria-pressed", x === b ? "true" : "false");
+      });
+      render();
+    });
+  });
+}
+function syncSeg(id, v){
+  [].forEach.call(document.getElementById(id).querySelectorAll("button"), function(x){
+    x.setAttribute("aria-pressed", x.getAttribute("data-v") === String(v) ? "true" : "false");
+  });
+}
+function screenPoint(ev){
+  var rect = screenEl.getBoundingClientRect(), f = curFit || 1;
+  return {x:(ev.clientX - rect.left) / f, y:(ev.clientY - rect.top) / f};
+}
+function updateCursor(){
+  if (!cursorEl) return;
+  if (!state.cursor || !lastMouse.ok){ cursorEl.setAttribute("data-cur", "none"); return; }
+  cursorEl.setAttribute("data-cur", "arrow");
+  cursorEl.style.left = lastMouse.x + "px";
+  cursorEl.style.top = lastMouse.y + "px";
+}
+var lastMouse = {x:0, y:0, ok:false};
+/* 按住拖动滚动 = LVGL POINTER indev 的真实滚动方式（实机没有滚轮事件，见 lv_indev.h）。
+   浏览器里 overflow:auto 不跟鼠标拖动，所以这里手写一份；位移要除以预览缩放，
+   否则 3840x2160 预览被压到 30% 时拖动跟手程度差 3 倍多。 */
+var drag = {on:false, moved:false, y:0, top:0, el:null};
+var SCROLLERS = ".f-list,.a-list,.b-list,.c-grid,.d-plate,.e-code,.f-right";
+function bindEvents(){
+  viewport.addEventListener("mousemove", function(ev){
+    var p = screenPoint(ev); lastMouse = {x:p.x, y:p.y, ok:true};
+    var t = ev.target && ev.target.closest ? ev.target.closest("[data-kind],[data-act]") : null;
+    screenEl.setAttribute("data-hover", t ? "1" : "0");
+    updateCursor();
+  });
+  viewport.addEventListener("mousedown", function(ev){
+    if (ev.button !== 0) return;
+    var el = ev.target && ev.target.closest ? ev.target.closest(SCROLLERS) : null;
+    if (!el || el.scrollHeight <= el.clientHeight){ drag.on = false; return; }
+    drag = {on:true, moved:false, y:ev.clientY, top:el.scrollTop, el:el};
+  });
+  window.addEventListener("mousemove", function(ev){
+    if (!drag.on) return;
+    var dy = ev.clientY - drag.y;
+    if (Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved) drag.el.scrollTop = drag.top - dy / (curFit || 1);
+  });
+  window.addEventListener("mouseup", function(){ drag.on = false; });
+  viewport.addEventListener("mouseleave", function(){ lastMouse.ok = false; updateCursor(); });
+  viewport.addEventListener("click", function(ev){ onClick(ev); });
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", function(){ render(); });
+}
+function onClick(ev){
+  if (drag.moved) return;   /* 拖动结束会补一个 click，不能把它当成选中 */
+  var act = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
+  var row = ev.target && ev.target.closest ? ev.target.closest("[data-kind]") : null;
+  if (act){ doAct(act.getAttribute("data-act"), act, ev); return; }
+  if (!row) return;
+  var kind = row.getAttribute("data-kind");
+  var i = parseInt(row.getAttribute("data-i"), 10);
+  if (isNaN(i)) i = 0;
+  if (state.screen === "launcher" && kind === "launch"){
+    if (activateLaunch(i)) render();
+  } else if (state.screen === "files" && kind === "enter"){
+    var rows = fileRows(), nd = rows[i];
+    if (!nd) return;
+    sel.files = i;
+    if (nd.up){ nav.pop(); sel.files = 0; picked = curFolder().n; }
+    else if (nd.dir){ nav.push(nd); sel.files = 0; picked = nd.n; }
+    else picked = curFolder().n + "/" + nd.n;
+    render();
+  } else if (state.screen === "editor" && kind === "tab"){
+    picked = "标签页 " + (i+1) + "（示意）";
+    render();
+  }
+}
+function doAct(a, el, ev){
+  if (a === "yes"){ confirmBox = false; picked = ((launcherItems()[sel.launcher] || {}).t || "") + "（已确认执行 · 示意）"; render(); }
+  else if (a === "no"){ confirmBox = false; render(); }
+  else if (a === "crumb"){
+    var i = parseInt(el.getAttribute("data-i"), 10);
+    if (!isNaN(i) && i < nav.length){ nav.length = i + 1; sel.files = 0; render(); }
+  } else if (a === "run"){ picked = "执行 " + (picked || "(未选择)"); confirmBox = true; render(); }
+  else if (a === "del"){ picked = "F8 删除（示意，需二次确认）"; render(); }
+  else if (a === "copy"){ picked = "F5 复制到另一卷（示意）"; render(); }
+  else if (a === "sh"){ picked = "F10 打开嵌套 Shell（示意）"; render(); }
+  else if (a === "edit"){ state.screen = "editor"; syncSeg("segScreen", "editor"); render(); }
+  else if (a === "page-prev" || a === "page-next"){
+    picked = a === "page-next" ? "翻页到下一页（示意）" : "翻页到上一页（示意）"; render();
+  } else if (a === "caret"){
+    var i2 = parseInt(el.getAttribute("data-i"), 10);
+    caret.ln = isNaN(i2) ? 0 : i2;
+    var rect = el.getBoundingClientRect(), f = curFit || 1;
+    var rel = ev ? (ev.clientX - rect.left) / f : 0;
+    var chW = 16 * state.zoom * 0.6;   /* 编辑区用 16px 档等宽字体 */
+    caret.col = Math.max(1, Math.floor(rel / chW) + 1);
+    EDIT.dirty = true;
+    picked = "光标 → 行 " + (caret.ln+1) + "，列 " + caret.col;
+    render();
+  }
+}
+function labelOf(x){
+  if (!x) return "";
+  if (x.up) return "..";
+  return (x.n || "") + (x.dir ? "/" : "");
+}
+/* ==========================================================================
+   4.9 键盘优先（S22 R6 裁定）落地
+   --------------------------------------------------------------------------
+   这一节是「参考页」里唯一带状态机的部分，刻意与实机契约一一对应，便于把本页
+   当成规格说明书读：
+     pageItems/pageIdx/pageSet  ~ 当前页高亮行（GUI_VIEW 的 Selected）
+     taFind/taHit/taFeed        ~ GuiViewTypeAhead*（GUI_TYPEAHEAD）
+     helpOpen                   ~ GUI_FZ_DIALOG（模态区抢占裸键）
+   键位分配纪律：**LIST/TOOLBAR 区的裸 a-z 全部留给字母跳转，裸 0-9 全部留给序号
+   直跳**，页面命令只走 F1/F2/F9 + Ctrl 组合 + 标点 '/'，所以本页不会出现
+   "按 r 想跳 重启 却触发重扫" 这类撞键。
+   ========================================================================== */
+var TA_TIMEOUT = 1200;      /* = 契约 GUI_TYPEAHEAD_TIMEOUT_MS */
+var TA_MAX     = 8;         /* = 契约 GUI_TYPEAHEAD_MAX_CHARS */
+var ta = {buf:"", lastCh:"", numeric:false, cycleFrom:-1, lastMs:0, miss:false};
+var helpOpen = false;
+/* 过滤态是「持久的」（挂在目录节点 __f / __fon，换目录自动复位），type-ahead 是「瞬时的」（ta，1200ms）
+   —— 两者必须分开，否则"字母既是跳转又是过滤"就撞在一起了。 */
+var echoEl, helpEl, helpCard;
+
+function pageItems(){
+  if (state.screen === "launcher") return launcherItems();
+  if (state.screen === "files") return fileRows();
+  if (state.screen === "editor") return EDIT.lines;
+  return null;
+}
+function pageIdx(){
+  if (state.screen === "launcher") return sel.launcher;
+  if (state.screen === "files") return sel.files;
+  if (state.screen === "editor") return caret.ln;
+  return 0;
+}
+function pageSet(i){
+  var it = pageItems()[i];
+  confirmBox = false;                       /* 换行即收起确认框（确认只针对当时那一项） */
+  if (state.screen === "launcher"){ sel.launcher = i; picked = (it || {}).t || ""; }
+  else if (state.screen === "files"){ sel.files = i; picked = labelOf(it); }
+  else { caret.ln = i; caret.col = 1; picked = "光标 → 第 " + (i+1) + " 行"; }
+}
+function pageLabel(x){
+  if (x === null || x === undefined) return "";
+  if (typeof x === "string") return x.replace(/^\s+/, "");   /* 编辑区：跳过缩进再匹配 */
+  if (x.up) return "..";
+  return x.t || x.n || "";
+}
+/* 中文标题没有可用的拉丁前缀 —— 启动器条目靠 launcher.json 的字母快捷位（本页 it.n）跳转。
+   实机结论：CJK 列表必须显式给每行一个跳转字母，否则字母直跳对中文项等于不可用。 */
+function pageJumpKey(x){
+  return (x && typeof x === "object" && x.t && x.n) ? String(x.n).toLowerCase() : "";
+}
+function taHit(x, p){
+  var l = pageLabel(x).toLowerCase();
+  if (l && l.indexOf(p) === 0) return true;
+  var jk = pageJumpKey(x);
+  return !!jk && jk.indexOf(p) === 0;
+}
+function taFind(prefix, repeat){
+  var items = pageItems(), n = items.length, i, base;
+  if (!n) return -1;
+  if (ta.numeric){
+    var v = parseInt(prefix, 10);
+    if (prefix.length === 1 && prefix === "0") v = 10;   /* 单按 0 = 第 10 项（与 TUI 同） */
+    if (!(v >= 1)) return -1;
+    return Math.min(n - 1, v - 1);                        /* 越界钳到末行（TUI 是忽略，此处刻意不同） */
+  }
+  base = (repeat && ta.cycleFrom >= 0) ? ta.cycleFrom : pageIdx();
+  for (i = 1; i <= n; i++){
+    var idx = ((base + i) % n);
+    if (taHit(items[idx], prefix)) return idx;
+  }
+  return -1;                                              /* 无命中：不改选中 */
+}
+function taExpire(){
+  if (ta.buf && (Date.now() - ta.lastMs) > TA_TIMEOUT){ ta.buf = ""; ta.numeric = false; ta.cycleFrom = -1; }
+}
+function taEcho(){
+  if (!echoEl) return;
+  echoEl.textContent = ta.buf ? (ta.numeric ? "#" + ta.buf : "/" + ta.buf) : "";
+  if (ta.miss && ta.buf) echoEl.textContent += " 无匹配";
+  echoEl.classList.toggle("on", !!ta.buf);
+}
+function taFeed(ch){
+  var items = pageItems();
+  if (!items || !items.length) return false;
+  taExpire();
+  var digit = ch >= "0" && ch <= "9";
+  if (!digit && !(ch >= "a" && ch <= "z")) return false;
+  if (!ta.buf) ta.numeric = digit;
+  else if (digit !== ta.numeric) return false;            /* 数字/字母不混打 */
+  if (ta.buf.length >= TA_MAX) { ta.lastMs = Date.now(); return true; }
+  var repeat = !digit && ta.buf.length && ch === ta.lastCh;   /* 同字母连打 = 轮转下一命中 */
+  var prefix = repeat ? ta.buf : ta.buf + ch;
+  var hit = taFind(prefix, repeat);
+  ta.buf = prefix; ta.lastCh = ch; ta.lastMs = Date.now(); ta.miss = hit < 0;
+  if (hit >= 0){ ta.cycleFrom = hit; pageSet(hit); }
+  taEcho();
+  return true;
+}
+function taBack(){
+  if (!ta.buf) return false;
+  ta.buf = ta.buf.slice(0, -1); ta.lastCh = ""; ta.cycleFrom = -1; ta.miss = false;
+  ta.lastMs = Date.now(); taEcho();
+  return true;
+}
+function helpRows(){
+  return [
+    ["↑ / ↓ ← / →", "MOVE", "逐条 / 二维移动，自动跳过灰显项"],
+    ["PgUp / PgDn", "PAGE", "整页翻，选中同步到本页首/末行"],
+    ["Home / End", "HOME/END", "首项 / 末项（编辑页 = 文首 / 文末）"],
+    ["0-9 连打", "TYPE_NUMBER", "序号直跳，多位累积，单按 0 = 第 10 项，越界钳末行"],
+    ["a-z 连打", "TYPE_LETTER", "首字母前缀查找，跳过行号/缩进，环绕，同字母轮转"],
+    ["Backspace", "TYPE_BACK", "删掉刚打的字符（缓冲空时才落回返回上一级）"],
+    ["Enter", "ACTIVATE", "执行焦点项 —— 与单击该行同一条代码路径"],
+    ["Esc", "BACK", "关模态 → 上一级 → 退出（逐级退化）"],
+    ["Tab / Shift+Tab", "FOCUS_*", "焦点区环绕：LIST → HEADER → TOOLBAR；模态内出不去"],
+    ["F1 / ?", "HELP", "本帮助层（键位唯一事实来源 = GuiViewKeys* 契约表）"],
+    ["F2", "RELOAD", "菜单页重读 launcher.json / 文件页重扫目录"],
+    ["F9 / Ctrl+F9", "SORT", "排序键循环 / 翻转升降序（F9 在现有 TUI 里空闲）"],
+    ["/", "FILTER", "进入过滤输入（与 TUI 的 '/' 同键），此后字母属过滤串"],
+    ["Ctrl+U", "TYPE_CLEAR", "清空刚打的字符，不退出过滤/查找态"],
+    ["Y / N", "CONFIRM", "危险项二次确认，仅模态区内生效，默认 N"],
+    ["Ctrl+Q", "QUIT", "显式退出 GUI；裸 q 不退出（防正文误触）"]
+  ];
+}
+function helpHTML(){
+  var half = Math.ceil(helpRows().length / 2), cols = [helpRows().slice(0, half), helpRows().slice(half)], s = "";
+  cols.forEach(function(rows){
+    s += '<div class="col"><table><tbody>';
+    rows.forEach(function(r){ s += '<tr><td class="k">' + esc(r[0]) + '</td><td>'
+      + esc(r[1]) + '</td><td>' + r[2] + '</td></tr>'; });
+    s += '</tbody></table></div>';
+  });
+  return '<h4>键位表 · 键盘可完成全部操作（指针只是 bonus）</h4><div class="cols">' + s
+    + '</div><p class="foot">纪律：LIST / TOOLBAR 区的裸 a-z 与裸 0-9 全部保留给"打字直达"，'
+    + '页面命令一律走 F 键、Ctrl 组合或标点，故本页无 <b>r/s/v</b> 之类撞键。'
+    + 'F3~F8、F10 与已冻结的 TUI 键位（FM <span class="mono">F3:hex F4:edit F5:copy F6:ren F7:new F8:del F10:quit</span>、'
+    + 'Editor <span class="mono">F2 Save F3 Find F4 Prev F5 SaveAs F6 Goto F7 Undo F10 Quit</span>）保持一致，降级回 TUI 无需重学。<br>'
+    + '本页这些行为<b>未编译、未实机验证</b>。按 Esc / F1 关闭。</p>';
+}
+function setHelp(on){
+  helpOpen = !!on;
+  if (helpCard) helpCard.innerHTML = helpOpen ? helpHTML() : "";
+  if (helpEl) helpEl.classList.toggle("on", helpOpen);
+}
+function gotoScreen(name){
+  state.screen = name; syncSeg("segScreen", name);
+}
+
+function onKey(ev){
+  var k = ev.key, n = pageItems(), pg = 6;
+  /* 1) 模态区优先：帮助层 / 确认框抢占裸键（契约 GUI_FZ_DIALOG） */
+  if (helpOpen && (k === "Escape" || k === "F1")){ setHelp(false); render(); ev.preventDefault(); return; }
+  if (k === "F1"){ setHelp(!helpOpen); render(); ev.preventDefault(); return; }
+  if (helpOpen){ ev.preventDefault(); return; }   /* 帮助层同样是模态区：只接受 Esc / F1 */
+  if (confirmBox && (k === "y" || k === "Y")){
+    confirmBox = false;
+    picked = ((launcherItems()[sel.launcher] || {}).t || "") + "（已确认执行 · 示意）";
+    render(); ev.preventDefault(); return;
+  }
+  if (confirmBox && (k === "n" || k === "N" || k === "Escape")){
+    confirmBox = false; render(); ev.preventDefault(); return;
+  }
+  /* 模态区内不共享裸键：确认框开着时，除上面明确接住的 Y/N/Esc/F1 之外，
+     其它键一律吞掉 —— 否则「按 r 想跳转」会在确认提示上误改选中项。 */
+  if (confirmBox){ ev.preventDefault(); return; }
+  if (k === "Escape"){
+    if (ta.buf){ ta.buf = ""; ta.cycleFrom = -1; taEcho(); render(); ev.preventDefault(); return; }
+    var fo = (state.screen === "files") ? curFolder() : null;
+    if (fo && (fo.__f || fo.__fon)){ fo.__f = ""; fo.__fon = false; sel.files = 0; render(); ev.preventDefault(); return; }
+    if (state.screen === "editor"){ gotoScreen("files"); render(); ev.preventDefault(); return; }
+    if (state.screen === "files" && nav.length > 1){ nav.pop(); sel.files = 0; render(); ev.preventDefault(); return; }
+    if (state.screen !== "launcher"){ gotoScreen("launcher"); render(); ev.preventDefault(); }
+    return;
+  }
+  if (k === "ArrowDown" || k === "ArrowUp"){
+    if (!n) return;
+    /* lim 是最后一个合法下标（n.length - 1）：再减 1 会让键盘选不到末项
+       （启动器的「重启」、编辑器的最后一行），等于宣称的「键盘全程替代」不成立。 */
+    var lim = n.length - 1;
+    var i = Math.max(0, Math.min(lim, pageIdx() + (k === "ArrowDown" ? 1 : -1)));
+    pageSet(i);
+    ev.preventDefault(); render();
+  } else if (k === "PageDown" || k === "PageUp" || k === "Home" || k === "End"){
+    if (!n) return;
+    var to;
+    if (k === "Home") to = 0;
+    else if (k === "End") to = n.length - 1;
+    else to = pageIdx() + (k === "PageDown" ? pg : -pg);
+    pageSet(Math.max(0, Math.min(n.length - 1, to)));
+    ev.preventDefault(); render();
+  } else if (k === "Enter"){
+    if (state.screen === "files"){
+      var nd = fileRows()[sel.files];
+      if (nd && nd.up){ nav.pop(); sel.files = 0; }
+      else if (nd && nd.dir){ nav.push(nd); sel.files = 0; picked = nd.n; }
+      else if (nd){ picked = "执行 " + nd.n; }
+      render();
+    } else if (state.screen === "launcher"){
+      if (activateLaunch(sel.launcher)) render();
+    }
+    ev.preventDefault();
+  } else if (k === "Backspace"){
+    var fb = (state.screen === "files") ? curFolder() : null;
+    if (taBack()){ render(); ev.preventDefault(); }
+    else if (fb && fb.__f){ fb.__f = fb.__f.slice(0, -1); sel.files = 0; render(); ev.preventDefault(); }
+    else if (fb && fb.__fon){ fb.__fon = false; render(); ev.preventDefault(); }
+    else if (state.screen === "files" && nav.length > 1){ nav.pop(); sel.files = 0; render(); ev.preventDefault(); }
+  } else if (k === "ArrowLeft" || k === "ArrowRight"){
+    if (state.screen === "editor"){
+      caret.col = Math.max(1, caret.col + (k === "ArrowRight" ? 1 : -1));
+    } else if (state.screen === "launcher" && state.style === "c"){
+      var n2 = launcherItems();
+      var i2 = Math.max(0, Math.min(n2.length - 1, sel.launcher + (k === "ArrowRight" ? 1 : -1)));
+      pageSet(i2);
+    } else if (state.screen === "launcher" && state.style === "d"){
+      picked = k === "ArrowRight" ? "下一页（示意）" : "上一页（示意）";
+    } else if (state.screen === "files"){
+      /* 面包屑的键盘等价路径：Tab → HEADER 区 → ←→ 逐级 —— 本页直接走"退到第 N 级" */
+      var d = k === "ArrowRight" ? 1 : -1;
+      var t = Math.max(1, Math.min(nav.length, nav.length + d));
+      if (t !== nav.length){ nav.length = t; sel.files = 0; picked = "面包屑 → " + nav[t-1].n + "（示意）"; }
+      else return;
+    } else return;
+    ev.preventDefault(); render();
+  } else if (k === "F2"){
+    picked = state.screen === "launcher" ? "重读 launcher.json（示意）" : "重扫当前目录（示意）";
+    render(); ev.preventDefault();
+  } else if (ev.ctrlKey && (k === "q" || k === "Q")){
+    picked = "Ctrl+Q 退出 GUI → 回 TUI（示意；裸 q 不退出，防止正文误触）";
+    render(); ev.preventDefault();
+  } else if (k === "F9"){
+    picked = "排序 → " + (ev.ctrlKey ? "翻转升降序" : "下一排序键") + "（示意，实机走 GuiViewFmSetSort）";
+    render(); ev.preventDefault();
+  } else if (k === "/" ){
+    if (state.screen === "files"){
+      var fs = curFolder(); fs.__fon = true; fs.__f = ""; sel.files = 0;
+      ta.buf = ""; taEcho();
+      picked = "过滤态：此后字母 / 数字属过滤串（Esc 退出，Backspace 删字符）";
+      render(); ev.preventDefault();
+    }
+  } else if (k === "Control" || k === "Alt" || k === "Shift" || k === "Meta"){
+    /* 修饰键本身不消费，避免打断连打计时 */
+  } else if (state.screen === "files" && curFolder().__fon && k.length === 1 && k >= " "){
+    /* 过滤态：所有可打印字符进过滤串（与 TUI FmCore 的"键入即过滤"同语义），
+       此时字母不再触发跳转 —— 这正是 '/' 存在的理由：两种"打字"必须显式切换。 */
+    curFolder().__f += k.toLowerCase(); sel.files = 0; render(); ev.preventDefault();
+  } else if (k.length === 1){
+    /* 裸字母 / 数字 → type-to-jump（**不做页面命令**：命令键已让给 F 键，见上表）。
+       数字只做「选择」，执行仍要 Enter（与 TUI 的 1-9:Select / Enter:Run 同语义）；
+       灰显项可被选中，但不可执行统一由 activateLaunch 拦截。 */
+    if (taFeed(k.toLowerCase())) ev.preventDefault();
+    if (ta.buf) render();
+  }
+}
+
+/* ==========================================================================
+   5. 启动
+   ========================================================================== */
+function boot(){
+  screenEl = document.getElementById("screen");
+  viewport = document.getElementById("viewport");
+  sizer = document.getElementById("sizer");
+  cursorEl = document.getElementById("cursor");
+  echoEl = document.getElementById("kbdEcho");
+  helpEl = document.getElementById("kbdHelp");
+  helpCard = document.getElementById("kbdHelpCard");
+  nav = [TREE, TREE.kids[1]];   /* 默认进入 DATA (P3) */
+  initSegs();
+  bindEvents();
+  document.getElementById("ckCursor").addEventListener("change", function(ev){
+    state.cursor = !!ev.target.checked;
+    if (!state.cursor) lastMouse.ok = false;
+    screenEl.classList.toggle("cursor-off", !state.cursor);
+    updateCursor();
+  });
+  renderMatrix();
+  renderVerdict();
+  render();
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+else boot();
+</script>
+</body>
+</html>
