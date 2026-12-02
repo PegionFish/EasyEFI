@@ -216,7 +216,7 @@ UI 形态：窗口标题栏下方一条**一次性横幅**，不弹窗、不阻�
 烘焙与外置字体都必须是 **OFL / 免费商用**，例如 Noto Sans SC（SIL OFL 1.1，可嵌入、可再分发，
 产物需保留许可证与版权声明）。**禁止把微软 `simsun.ttc` 放进镜像**：`lv_font_simsun_16_cjk.c`
 是 LVGL 上游自己生成并提交的位图数据，不等于我们有权再分发 simsun 的 TTF。
-`gen-cjk-font.sh:70` 的 `--font` 说明与 `LICENSE` 检查就是这条约束的落点。
+落点在脚本里看得见的两处：`tools/font/gen-cjk-font.sh:123-124` 的 `--font` 帮助直接写"许可必须允许再分发"并指回本节；`:599-600` 对未登记（unpinned）字体给出"许可不再可追溯"的告警。更硬的静态门是 `tools/font/check.sh`（含许可面与符号冲突）。
 产物入库时同步把字体上游的 `OFL.txt` 放进 `third_party/fonts/`（与 `third_party/lvgl/`、
 `third_party/ntfs-3g/` 的"上游 + 许可证 + fetch 脚本"惯例一致）。
 
