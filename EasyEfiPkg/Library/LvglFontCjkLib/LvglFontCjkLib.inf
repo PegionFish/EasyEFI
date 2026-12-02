@@ -1,0 +1,63 @@
+## LvglFontCjkLib — 中文字体装配（S22；UEFI-only）
+## 降级链：① 烘焙位图（__has_include 探测产物聚合头）→ ② 外置 TTF（FsOps 读进
+##         AllocatePool + lv_tiny_ttf_create_data_ex）→ ③ lv_font_simsun_16_cjk
+##         → ④ montserrat/unscii。顺序由 CJK_FONT_CONFIG.PreferBakedFirst 决定。
+## 主体：单文件 CjkFont.c（链解析 + 扫盘 + 字号槽 LRU + 状态/横幅文案）。
+## 产物：generated/baked-fonts.inc + LvglFontCjkBaked.h 由 tools/font/gen-cjk-font.sh
+##       在**有 node 的机器**上生成后入库；缺产物时本库照常编译，只是没有 ① 层。
+## 依赖：LvglLib 提供 <Library/LvglLib.h>（lvgl.h + 本仓库 lv_conf.h 装配入口），
+##       需 lv_conf.h 打开 LV_USE_TINY_TTF / LV_FONT_SIMSUN_16_CJK /
+##       LV_FONT_MONTSERRAT_14|16 / LV_FONT_UNSCII_16（本包 lv_conf.h 均已置 1）；
+##       LvglPortLib 只用 LvglPortDisplayReady() 守卫"lv_init 之后才建字体对象"；
+##       EfiCompatLib 提供 MemFree（FsOps 的 Enum 数组由 callee 的 MemAlloc 分配）。
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = LvglFontCjkLib
+  FILE_GUID      = 7C4B9E12-5A63-4F8D-B1E7-2D9A4C6F83B5
+  MODULE_TYPE    = UEFI_DRIVER
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = LvglFontCjkLib|UEFI_APPLICATION UEFI_DRIVER DXE_DRIVER
+
+[Sources]
+  CjkFont.c
+  BakedFonts.h
+  # 契约头在包内（EasyEfiPkg/Include/Contract/LvglFont.h），经 [Packages] 的
+  # Include 路径解析，不在本目录，故不列入 [Sources]。
+  #
+  # generated/LvglFontCjkBaked.h（烘焙产物聚合头）**刻意不列**：CjkFont.c 用
+  # __has_include 探测它，缺产物时整层编译为空。写进 [Sources] 会让没有跑过
+  # gen-cjk-font.sh 的机器直接构建失败（BaseTools 报缺源文件）。
+  #
+  # 同目录 FontBindInternal.h / LvFsDriver.c 是上一轮的分层草稿与 lv_fs 'E' 盘桥
+  # （路线 A′：给 lv_binfont/lv_img 用的按路径读盘），本轮主体收敛为单文件后
+  # **不参与编译**，保留备查，见 README.md 的"遗留文件"一节。
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EasyEfiPkg/EasyEfiPkg.dec
+
+[LibraryClasses]
+  LvglLib
+  LvglPortLib
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  DebugLib
+  LogLib
+  EfiCompatLib
+
+[Depex]
+  TRUE
+
+[BuildOptions]
+  # X64 工具链是 CLANGDWARF（见 AGENTS.md），只写 GCC 会让 UEFI_BUILD 缺失，
+  # 于是 Contract/LogOps.h 的 LOG() 展开为空、EfiCompat.h 走宿主分支——静默失效。
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD
+  CLANGDWARF:*_*_*_CC_FLAGS = -DUEFI_BUILD
+  #
+  # 说明：降级链顺序走运行时字段 CJK_FONT_CONFIG.PreferBakedFirst（契约已冻结），
+  # 因此这里**没有** -DCJK_FONT_PREFER_BAKED 之类的编译期开关（避免"编译期值
+  # 悄悄盖掉调用方配置"的双头决策）。阈值（字号上下限、TTF 默认上限、缓存槽数）
+  # 目前是 CjkFont.c 里的编译期宏，EasyEfiPkg.dec 接线后可提升为 PCD。
