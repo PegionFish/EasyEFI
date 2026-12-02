@@ -6,8 +6,10 @@
   --------------------------------------------------
   - v9.2.2 的 indexed 格式（LV_COLOR_FORMAT_I1/I4/I8）要求调色板内嵌在
     data 起始若干字节里，且软件渲染器对 indexed 的支持随版本波动，手写
-    出错面广；ARGB8888 是 sw renderer 原生逐像素混合的格式（lv_draw_sw
-    的 blend_to_argb8888 走 lv_color_32_32_mix 直接 alpha 混合，非预乘），
+    出错面广；ARGB8888 是 sw renderer 原生逐像素混合的格式（入口
+    lv_draw_sw_blend_image_to_argb8888，内部 static inline
+    lv_color_32_32_mix 做直 alpha（非预乘）src-over 混合，符号只存在于
+    src/draw/sw/blend/lv_draw_sw_blend_to_argb8888.c，别处 grep 不到），
     仓库内上游 demo 资源（multilang avatars）即是 ARGB8888 + 每像素
     B,G,R,A 字节序，可直接对照。
   - 光标是 sys layer 上唯一的小面积逐帧移动对象，2304 字节的内存与

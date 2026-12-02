@@ -2,7 +2,8 @@
 ## 鼠标：AbsolutePointer 首选 / SimplePointer 兜底 + ConSplitter 多实例加固
 ##       自带 24x24 ARGB8888 箭头光标（CursorArrow.c，热像素在 (0,0)）
 ## 键盘：SimpleTextInputEx（Ctrl/Shift 修饰键唯一来源）/ SimpleTextIn 兜底，
-##       PRESSED→RELEASED 合成；无鼠标时方向键降级为 group 焦点导航
+##       PRESSED→RELEASED 合成；Ctrl+字母折进 LVGL_KEY_CTRL 私有码位；
+##       方向键折算为 group 焦点导航是显式 opt-in（默认关，键盘第一等）
 ## 装配：LvglPortInit 之后 LvglInputInit；LvglInputDeinit 先于 LvglPortDeinit
 ## 依赖：LvglLib 提供 <Library/LvglLib.h>；LvglPortLib 提供分辨率/display 守卫
 [Defines]

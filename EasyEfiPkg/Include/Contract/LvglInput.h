@@ -47,14 +47,17 @@
   ------------
   键盘/鼠标是可选外设：任一路径定位失败只在初始化决策点 LOG/DEBUG 告警，
   LvglInputInit 仍返回 EFI_SUCCESS，GUI 照常跑（降级形态见各查询接口）。
-  无鼠标时本库自动启用键盘焦点导航降级（Tab/Shift+Tab/方向键移焦、
-  Enter 激活、Esc 取消），应用只需把可交互对象加进 LvglInputGetKbdGroup()。
+  Tab/Shift+Tab 移焦、Enter 激活、Esc 取消由 LVGL 的 keypad indev 原生提供，
+  应用只需把可交互对象加进 LvglInputGetKbdGroup()。**方向键不自动折算成移焦**：
+  那是显式 opt-in（LvglInputSetArrowFocusNav，默认关）——默认态方向键原样
+  派发给焦点对象，由上层 Contract/GuiView.h 键位表定语义（键盘第一等）。
 
   键值约定
   --------
   标准键映射到 LVGL 原生 lv_key_t 值（LV_KEY_ENTER/ESC/BACKSPACE/DEL/
   HOME/END/UP/DOWN/LEFT/RIGHT/NEXT/PREV），由本头透传 LVGL 语义说明但不
-  include lvgl 头。LVGL 没有的固件键（PageUp/PageDown/F1..F12/Insert）映射
+  include lvgl 头。LVGL 没有的固件键（PageUp/PageDown/F1..F12/Insert，
+  以及**折叠后的 Ctrl+字母**）映射
   到本库自定义键值（> Unicode 上限 0x10FFFF，绝不与任何可打印字符/
   surrogate 冲突）：焦点对象的 LV_EVENT_KEY 回调按下列常量识别，需在插入
   文本前拦截。ESC 双路径（TuiInput S21 实机经验）：部分 USB/串口固件
@@ -89,6 +92,26 @@
 #define LVGL_KEY_F(n)      (0x00FF0010u + (UINT32)(n))   ///< n = 1..12
 #define LVGL_KEY_F1        0x00FF0011u
 #define LVGL_KEY_F12       0x00FF001Cu
+
+//
+// Ctrl+字母 的私有码位（键盘第一等的必要项，勿退回"原样透传控制码"）。
+//   存在理由：旧 SimpleTextInput 路径没有修饰键通道，Ctrl+字母只能以控制码
+//   0x01..0x1A 到达；而 lv_key_t 把 17..20 定义为 UP/DOWN/RIGHT/LEFT、
+//   把 2/3/11 定义为 HOME/END/PREV（src/core/lv_group.h）。原样透传的后果不是
+//   "组合键失效"而是"组合键执行了另一个动作"：Ctrl+Q 变上移、Ctrl+B 变 End，
+//   而 Ctrl+Q 是契约里 GUI_KA_QUIT 的绑定键（Contract/GuiView.h 三张键位表）。
+//   所以输入库负责把控制码折算到本区间，glue 负责还原成
+//   "小写字母 + GUI_MOD_CTRL"（对应 GuiView.c 的 Ctrl 组合判定）。
+//   与 0x08 BS / 0x09 Tab / 0x0A LF / 0x0B PREV / 0x0D CR 的重叠由顺序解决：
+//   InputKeyboard.c 的 MapUefiKey 先按原值命中这些确定含义，剩下的才进本区间。
+//   SimpleTextInputEx 路径同样产出本区间（固件给 0x11 + CONTROL_PRESSED 时，
+//   键值与修饰位都对得上，不需要应用再分叉）。
+//
+#define LVGL_KEY_CTRL_BASE      0x00FF0020u                    ///< 保留下限，勿与 F 键区重叠
+#define LVGL_KEY_CTRL(cc)       (LVGL_KEY_CTRL_BASE + (UINT32)(cc))   ///< cc = 0x01..0x1A 控制码
+#define LVGL_KEY_IS_CTRL(k)     (((UINT32)(k) >= (LVGL_KEY_CTRL_BASE + 1u)) && \
+                                 ((UINT32)(k) <= (LVGL_KEY_CTRL_BASE + 0x1Au)))
+#define LVGL_KEY_CTRL_LETTER(k) ((char)('a' + ((UINT32)(k) - LVGL_KEY_CTRL_BASE) - 1u))  ///< 返回小写 a..z
 
 /**
   初始化输入层：注册键盘 keypad indev（含 lv_group）与鼠标 pointer indev
@@ -145,5 +168,58 @@ VOID * LvglMouseGetIndev (VOID);
   Esc 取消（LV_EVENT_CANCEL）的键盘降级。未 Init 或创建失败返回 NULL。
 **/
 VOID * LvglInputGetKbdGroup (VOID);
+
+//
+// ---- 本轮收编的查询与策略开关（原先只存在于 .c，靠消费方自行 extern）----
+//
+
+/**
+  键盘链路是否真的可用：keypad indev + group 已绑定，且至少一条文本输入
+  协议在手。FALSE 时应用应把"键盘不可用"如实写进状态栏，而不是默认 TRUE。
+**/
+BOOLEAN LvglKeyboardAvailable (VOID);
+
+/**
+  修饰键位是否可信：仅 SimpleTextInputEx 在手才 TRUE。FALSE 时
+  LvglKbdGetModifiers() 恒 0，**但 Ctrl+字母仍可用**——旧路径的控制码由
+  本库折算成 LVGL_KEY_CTRL 私有码位（见上），应用按 LVGL_KEY_IS_CTRL 判定即可。
+  真正不可用的是 Ctrl+方向键、Shift+Tab 这类"必须靠修饰位"的组合。
+**/
+BOOLEAN LvglKeyboardModifiersAvailable (VOID);
+
+/**
+  鼠标是否**真的**报过至少一次状态。与 LvglMouseAvailable() 区分才有诊断价值：
+    Available=TRUE 且 Alive=FALSE → 拿到协议实例却读不到数据（ConSplitter
+      虚拟聚合/无驱动设备），应用应提示"指针未就绪"并继续以键盘为主；
+    Available=TRUE 且 Alive=TRUE  → 指针是真设备，光标已显形。
+  本库不依赖它决定行为，仅供应用文案与验收取证。
+**/
+BOOLEAN LvglMouseAlive (VOID);
+
+/**
+  按键观察器签名：本库折算后的 LVGL 键值 + 当时的修饰键位。
+  回调运行在 lv_timer_handler 栈内，**只许记账/置脏**：不得增删控件、
+  不得阻塞、不得逐键 LOG（LogLib 每条写盘）。
+**/
+typedef VOID (EFIAPI *LVGL_KEY_TAP) (IN UINT32 LvKey, IN UINT32 Mods);
+
+/**
+  注册/清除按键观察器（传 NULL 清除）。存在理由：indev_keypad_proc 会
+  **吃掉** LV_KEY_NEXT/PREV（Tab/Shift+Tab，lv_indev.c:765-777），设备级
+  移焦之后不再下发 LV_EVENT_KEY，于是上层键位表里的 GUI_KA_FOCUS_NEXT/PREV
+  在 LVGL 路径上命不中。本库不改 third_party，也不该为一个键放弃 group 导航，
+  故给上层一条只读旁路：每个即将派发 PRESSED 的键先同步回调观察器
+  （RELEASED 补账周期不触发，与 LV_EVENT_KEY 互补而非重复）。
+  不需要 Tab 可见性的应用可以完全不调用（默认无观察器，行为与本函数不存在时一致）。
+**/
+VOID LvglInputSetKeyTap (IN LVGL_KEY_TAP Tap);
+
+/**
+  打开/关闭"方向键折算为 group 移焦"（无鼠标形态的历史便利行为，**默认关**）。
+  关闭态（默认）方向键原样派发给焦点对象，由上层 Contract/GuiView.h 键位表
+  决定语义——这是"键盘第一等"的裁定，不是回归。
+  @return 之前的取值（便于应用成对保存/恢复）
+**/
+BOOLEAN LvglInputSetArrowFocusNav (IN BOOLEAN Enable);
 
 #endif /* LVGL_INPUT_H */
