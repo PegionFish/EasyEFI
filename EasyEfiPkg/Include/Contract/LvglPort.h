@@ -13,7 +13,7 @@
   ---------------------------
   本契约头**禁止 include lvgl.h**：不链接 LVGL 的模块（纯逻辑库、宿主测试、
   工具代码）也必须能安全 include 它（例如应用外壳只想查分辨率或判断降级）。
-  因此所有 LVGL 类型（lv_display_t*/lv_indev_t* 等）一律挡在实现 .c 内，
+  因此所有 LVGL 类型（lv_display_t* 与 lv_indev_t* 等）一律挡在实现 .c 内，
   契约只暴露 EFI 原生类型；需要原生 LVGL API 的模块另行
   #include <Library/LvglLib.h>。
 

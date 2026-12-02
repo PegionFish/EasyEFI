@@ -15,9 +15,9 @@
   本头的 include 约束（与 Contract/LvglPort.h 同规）
   --------------------------------------------------
   契约头**禁止 include lvgl.h**：不链接 LVGL 的模块也必须能安全 include。
-  所有 LVGL 类型（lv_indev_t*/lv_group_t*）一律 void* 化挡在实现 .c 内，
+  所有 LVGL 类型（lv_indev_t* 与 lv_group_t*）一律 void* 化挡在实现 .c 内，
   需要原生 LVGL API 的调用方另行 #include <Library/LvglLib.h>，把返回值
-  转回 lv_indev_t*/lv_group_t* 使用。
+  转回 lv_indev_t* 与 lv_group_t* 使用。
 
   装配顺序（与 LvglPortLib 的时序契约，两侧都不得违反）
   ----------------------------------------------------
