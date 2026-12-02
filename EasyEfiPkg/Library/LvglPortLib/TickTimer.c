@@ -28,34 +28,59 @@
     - UINT32 毫秒自然回绕 ~49.7 天：LVGL 的 lv_tick_elaps() 按 uint32
       无符号差值处理回绕，无需在此消除。
 
-  标定失败兜底（避免除零/冻结）：
-    - AARCH64：Stall 失效（差值 0 或频率 <1kHz 的荒谬值）时退回读
-      CNTFRQ_EL0——系统计数器标称频率由固件写入，KVM/QEMU 与真机都可靠；
-      CNTFRQ 也不在合理区间（1MHz~1GHz）时才落到 1MHz 常量。
-    - X64：无架构频率寄存器可读，只能落 1MHz 常量——tick 变慢 1000 倍
-      （表现为动画/超时迟缓）但不崩、不除零；真实 x86 固件的 Stall
-      基于 PM 定时器，实测从未失效。
+  标定失败兜底（避免除零/冻结）——**方向是"偏快"，不是"偏慢"，别搞反**：
+    - 兜底常量 1MHz 只是"保证除数非零、tick 仍在前进"，它跟真实计数器
+      速率无关。tick 毫秒 = 计数差 / (假设频率/1000)，所以**假设值偏小 ⇒
+      毫秒数偏大 ⇒ 时钟跑快**：
+        * X64 真实 TSC ~2–5GHz 而兜底假设 1MHz ⇒ 快 ~2000–5000 倍；
+        * AARCH64 真实 24–64MHz 而兜底假设 1MHz ⇒ 快 24–64 倍。
+      表现：lv_timer_handler() 每轮都把所有定时器判为到期 → 每帧全量重绘
+      + 整屏 Blt、按键/指针长按被读成连续重复、CPU 100%。画面仍可见，
+      所以它不是"起不了窗口"，而是"窗口能起但用起来是坏的"。
+    - AARCH64：Stall 失效时先退回读 CNTFRQ_EL0（固件上电写入，KVM/QEMU
+      与真机都可靠）；只有 CNTFRQ 也不在 1MHz~1GHz 合理区间才落 1MHz。
+    - X64：架构上没有可读的"当前 TSC 频率"寄存器（要 MSR/CPID 或 ACPI
+      CTSC 表，UEFI 应用层拿不到），只能落 1MHz 常量。
+    - 两条兜底路径都会 LOG 一条 ERROR（含实测频率与差值），并且
+      LvglPortInit() 随后用 lv_tick_get() 做一次"20ms 真实时间 vs tick
+      推进量"的接通自检（见 LvglPort.c 约束 7），把偏快/冻结都变成
+      日志里一眼可见的数字，而不是留给现场猜。
+    - 计数器倒读（Count1 < Count0：TSC 非 invariant / 跨核不同步 / CNTVOFF
+      偏移）会让 Delta 无符号回绕成巨值；**不拿它去乘**（乘完会再折一次，
+      理论上能伪装成合法频率），直接记 RawFreq=0 进兜底链，日志里的
+      delta= 仍是回绕原值，便于区分"差值≈0"与"真的倒读"。
 **/
 
 #include "Contract/LvglPort.h"
+#include "Contract/LogOps.h"
 #include "LvglPortInternal.h"
 
 #include <Library/BaseLib.h>
+#include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 /// 标定窗口：Stall 100ms（100000us）。窗口越长频率误差越小，100ms 对
 /// 启动速度无感（先例同值）。
 #define LV_TICK_CALIBRATION_US  100000
 
-/// 标定结果的合理性下限（Hz）：低于此值视为 Stall 失效。
+/// 标定结果的合理性下限（Hz）：低于此值视为 Stall 失效（差值≈0）。
 #define LV_TICK_FREQ_SANITY_MIN  1000ULL
+
+/// 标定结果的合理性上限（Hz）：现实中最快的 TSC 也远不到 10GHz。超界
+/// 说明计数器倒读（无符号回绕）或 Stall 提前返回，标定不可信。
+#define LV_TICK_FREQ_SANITY_MAX  10000000000ULL
+
+/// 兜底频率（Hz）：仅保证 LvglTickGetMs 的除数非零、tick 单调前进。
+/// 偏快倍数见文件头。
+#define LV_TICK_FALLBACK_FREQ  1000000ULL
 
 /// CNTFRQ_EL0 兜底的合理性区间（Hz）：现实系统计数器 1MHz~1GHz。
 #define LV_TICK_CNTFRQ_MIN  1000000ULL
 #define LV_TICK_CNTFRQ_MAX  1000000000ULL
 
-STATIC UINT64  mTickStart;  ///< 标定完成时刻的计数器读数（毫秒零点）
-STATIC UINT64  mTickFreq;   ///< 计数器频率（Hz），0 = 未标定
+STATIC UINT64   mTickStart;      ///< 标定完成时刻的计数器读数（毫秒零点）
+STATIC UINT64   mTickFreq;       ///< 计数器频率（Hz），0 = 未标定
+STATIC BOOLEAN  mTickCalibrated; ///< TRUE = Stall 标定成功；FALSE = 兜底值
 
 /**
   读一次节拍计数器（按架构选择 TSC / CNTPCT_EL0）。
@@ -74,8 +99,12 @@ TickReadCounter (
 }
 
 /**
-  标定节拍源频率并记录毫秒零点。见文件头的数值边界推导。
+  标定节拍源频率并记录毫秒零点。见文件头的数值边界推导与兜底链。
   必须在 lv_init() 与任何 LvglTickGetMs() 之前调用（LvglPortInit 第一步）。
+  本函数不返回失败：**任何输入下 mTickFreq 都被置成一个非零、有限的合理
+  值**，从而保证 LvglTickGetMs() 永不除零、tick 永不停在 0；"是否可信"
+  由 LvglTickCalibrated() 与 LOG 出来的实测值表达，交给 LvglPortInit 的
+  接通自检（约束 7）决定是否致命。
 **/
 VOID
 LvglTickInit (
@@ -85,6 +114,7 @@ LvglTickInit (
   UINT64  Count0;
   UINT64  Count1;
   UINT64  Delta;
+  UINT64  RawFreq;
   UINT64  Freq;
 
   Count0 = TickReadCounter ();
@@ -92,29 +122,80 @@ LvglTickInit (
   Count1 = TickReadCounter ();
 
   //
-  // 64bit 单调计数器不回绕，减法直接成立。
-  // 频率 = 差值 * 1e6 / 窗口微秒数：先乘后除保精度，溢出余量见文件头。
+  // 64bit 单调计数器不回绕，减法直接成立；若真被倒读（Count1 < Count0），
+  // Delta 会回绕成巨值——这里**不靠**"巨值乘完还会超过上限"来兜底：
+  // MultU64x32 只保留低 64 位（进位丢弃），把回绕值乘 1e6 会再折一次，
+  // 落点不可控，理论上恰好能掉进 [SANITY_MIN, SANITY_MAX] 而被误判成
+  // "标定成功"，于是 tick 按一个荒谬频率前进。倒读时直接把 RawFreq 记 0，
+  // 让下面的兜底链确定性接管；Delta 仍按回绕原值打印，它本身就是证据。
   //
   Delta = Count1 - Count0;
-  Freq  = DivU64x32 (MultU64x32 (Delta, 1000000), LV_TICK_CALIBRATION_US);
 
-  if (Freq < LV_TICK_FREQ_SANITY_MIN) {
+  if (Count1 >= Count0) {
+    // 频率 = 差值 * 1e6 / 窗口微秒数：先乘后除保精度，溢出余量见文件头。
+    RawFreq = DivU64x32 (MultU64x32 (Delta, 1000000), LV_TICK_CALIBRATION_US);
+  } else {
+    RawFreq = 0;
+  }
+
+  mTickCalibrated = (BOOLEAN)((RawFreq >= LV_TICK_FREQ_SANITY_MIN) &&
+                              (RawFreq <= LV_TICK_FREQ_SANITY_MAX));
+
+  if (!mTickCalibrated) {
     //
-    // Stall 失效（极端异常固件）：标定差值荒谬。按架构兜底一个非零频率，
-    // 保证 LvglTickGetMs 的除法永不为零——tick 速率不可靠但系统不崩。
+    // Stall 标定不可信（差值≈0、倒读、或荒谬巨值）：按架构兜底一个非零
+    // 频率，保证 LvglTickGetMs 的除法永不为零、tick 仍单调前进。
+    // 兜底值偏小 ⇒ tick 偏快（倍数见文件头），因此这里**必须**留下日志：
+    // 没有它，现场只会看到"UI 卡、CPU 满"，查不到根因。
     //
 #if defined (MDE_CPU_AARCH64)
     Freq = AArch64GetCounterFreq ();
     if ((Freq < LV_TICK_CNTFRQ_MIN) || (Freq > LV_TICK_CNTFRQ_MAX)) {
-      Freq = 1000000;
+      Freq = LV_TICK_FALLBACK_FREQ;
     }
 #else
-    Freq = 1000000;
+    Freq = LV_TICK_FALLBACK_FREQ;
 #endif
+    LOG ("LVGLT", "tick calib BAD delta=%lu raw=%lu Hz -> assume %lu Hz (tick runs fast)",
+         Delta, RawFreq, Freq);
+    DEBUG ((DEBUG_ERROR,
+            "[LvglPort] tick calibration failed (delta=%lu, raw %lu Hz); using %lu Hz "
+            "-> LVGL clock runs fast\n",
+            Delta, RawFreq, Freq));
+  } else {
+    Freq = RawFreq;
+    // 成功路径也记一条（只在 init 一次，不在热路径）：实机/QEMU 排障时
+    // 这一行就是"tick 频率是否正确"的唯一证据（QEMU virt 应为 62500000，
+    // OVMF x64 应为宿主 TSC 频率）。
+    LOG ("LVGLT", "tick calib ok %lu Hz (delta=%lu / %d us)", Freq, Delta,
+         (INT32)LV_TICK_CALIBRATION_US);
   }
 
   mTickFreq  = Freq;
   mTickStart = TickReadCounter ();
+}
+
+/**
+  标定得到的计数器频率（Hz）；未标定时 0。仅诊断用。
+**/
+UINT64
+LvglTickGetFreqHz (
+  VOID
+  )
+{
+  return mTickFreq;
+}
+
+/**
+  Stall 标定是否成功。FALSE = mTickFreq 是架构兜底值，tick 速率不可信
+  （通常偏快），但 tick 仍在前进。仅诊断用。
+**/
+BOOLEAN
+LvglTickCalibrated (
+  VOID
+  )
+{
+  return mTickCalibrated;
 }
 
 /**

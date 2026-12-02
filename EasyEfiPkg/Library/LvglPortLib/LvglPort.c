@@ -26,6 +26,14 @@
      泵创建失败不致命：退化为 Stall(1ms)，显示与动画仍工作，仅输入失效，
      并在日志里明确记录降级（实机排障时一眼能看出来）。
 
+  7) tick 接通自检紧跟 lv_tick_set_cb()：tick 冻结时 lv_display_create() 里
+     的 lv_timer_ready() 仍会让重绘定时器跑出**第一帧**（lv_display_refr_timer
+     结束时自行 pause，lv_timer_resume 又不重置 last_run），于是现场表现是
+     "有画面、但永远停在第一帧"——比黑屏更难归因。自检用一次 Stall 量
+     lv_tick_get() 的真实推进量，把"挂接是否生效/频率是否可信"变成日志里的
+     数字；冻结默认致命（LVGL_PORT_TICK_VERIFY_FATAL=1 时退回 TUI），偏快只告警。
+     详见 TickTimer.c 头注释的兜底链（标定失败的方向是**偏快**，不是偏慢）。
+
   幂等/回滚：Init 失败路径上已完成的步骤逐一撤销；重复 Init 返回
   EFI_ALREADY_STARTED；重复 Deinit 返回 EFI_SUCCESS。
 **/
@@ -40,11 +48,17 @@
 #include <Library/UefiBootServicesTableLib.h>
 
 /// 移植层已就绪（含 display 与事件泵状态）。
-STATIC BOOLEAN   mPortReady      = FALSE;
+STATIC BOOLEAN   mPortReady       = FALSE;
 /// 1ms 周期事件泵；NULL = 创建失败，Poll 退化为 Stall（输入会失效）。
-STATIC EFI_EVENT mPumpEvent      = NULL;
-/// 泵是否曾创建成功（用于区分"退化为 Stall"与"运行期事件失效"）。
-STATIC BOOLEAN   mPumpDegraded   = FALSE;
+STATIC EFI_EVENT mPumpEvent       = NULL;
+/// 泵当前是否处于"无定时器驱动"的降级态（Init 建不起来，或运行期
+/// WaitForEvent 失败）。仅用于诊断日志，不参与控制流。
+STATIC BOOLEAN   mPumpDegraded    = FALSE;
+/// WaitForEvent 失败日志的一次性抑制位：热路径禁 LOG（见 LogOps.h），
+/// 但完全静默会让"输入莫名失灵"无法归因，故只在首次失败记一条。
+/// 与 mPumpDegraded 分开：后者在 Init 期就可能是 TRUE，用它抑制会把
+/// "运行期事件失效"这条关键证据吞掉。
+STATIC BOOLEAN   mPumpWaitLogged  = FALSE;
 
 /**
   LVGL 节拍回调适配。
@@ -92,12 +106,80 @@ PortRollback (
     lv_deinit ();
   }
 
-  mPortReady    = FALSE;
-  mPumpDegraded = FALSE;
+  mPortReady       = FALSE;
+  mPumpDegraded    = FALSE;
+  mPumpWaitLogged  = FALSE;
 }
 
 /**
-  初始化 LVGL 移植层。顺序约束见本文件头注释 1)~6)。
+  tick 接通自检（本文件头约束 7）。
+
+  在 lv_tick_set_cb() 之后跑：Stall 一个已知时长，看 LVGL 自己的
+  lv_tick_get() 推进了多少毫秒。这一步同时验证两件事，缺一不可：
+    - **挂接生效**：若回调被 lv_global_init 的 memzero 抹掉（约束 2 的
+      顺序写反），推进量恒 0；
+    - **频率可信**：若 gBS->Stall 标定失败退到 1MHz 常量，推进量会是
+      窗口毫秒数的成百倍（TickTimer.c 头注释）。
+
+  判据：
+    - 推进量 < LVGL_PORT_TICK_VERIFY_MIN_MS ⇒ tick 冻结 ⇒ 屏幕会永远停在
+      第一帧（lv_display_create 里的 lv_timer_ready 保证至少画一次，
+      lv_display_refr_timer 结束自行 pause，lv_timer_resume 又不重置
+      last_run）。这种"有画面但不动"的状态最难归因，故默认致命，让上层
+      干净退回 TUI（-DLVGL_PORT_TICK_VERIFY_FATAL=0 可放开做现场取证）。
+    - 推进量 > LVGL_PORT_TICK_VERIFY_MAX_MS ⇒ 时钟跑快 ⇒ 每帧全量重绘 +
+      按键自动重复，动画节奏失真但画面正常。**不致命**（退化的 GUI 仍比
+      没有 GUI 好排查），只记 ERROR 级日志。
+
+  @retval TRUE   tick 可用（可能偏快，已记日志）
+  @retval FALSE  tick 冻结且 LVGL_PORT_TICK_VERIFY_FATAL 生效，调用方应回滚
+**/
+STATIC
+BOOLEAN
+LvglTickSelfCheck (
+  VOID
+  )
+{
+  uint32_t  Tick0;
+  uint32_t  Tick1;
+  UINT32    Advance;
+
+  Tick0 = lv_tick_get ();
+  gBS->Stall (LVGL_PORT_TICK_VERIFY_STALL_US);
+  Tick1 = lv_tick_get ();
+
+  // uint32 无符号差值：天然吸收 49.7 天回绕（本函数只在 Init 跑一次）。
+  Advance = (UINT32)(Tick1 - Tick0);
+
+  if (Advance < LVGL_PORT_TICK_VERIFY_MIN_MS) {
+    LOG ("LVGLP", "tick FROZEN: %u ms advanced in %d us (calib=%a), gui would stick on frame 1",
+         Advance, (INT32)LVGL_PORT_TICK_VERIFY_STALL_US,
+         LvglTickCalibrated () ? "ok" : "fallback");
+    DEBUG ((DEBUG_ERROR,
+            "[LvglPort] lv_tick_get() advanced %u ms during a %d us stall -> tick hook "
+            "is dead; LVGL timers never fire\n",
+            Advance, (INT32)LVGL_PORT_TICK_VERIFY_STALL_US));
+    return (BOOLEAN)(LVGL_PORT_TICK_VERIFY_FATAL == 0);
+  }
+
+  if (Advance > LVGL_PORT_TICK_VERIFY_MAX_MS) {
+    LOG ("LVGLP", "tick runs FAST: %u ms advanced in %d us (calib=%a freq=%lu Hz)",
+         Advance, (INT32)LVGL_PORT_TICK_VERIFY_STALL_US,
+         LvglTickCalibrated () ? "ok" : "fallback", LvglTickGetFreqHz ());
+    DEBUG ((DEBUG_WARN,
+            "[LvglPort] lv_tick_get() advanced %u ms during a %d us stall -> LVGL timers "
+            "expire every poll (full redraw + key auto-repeat)\n",
+            Advance, (INT32)LVGL_PORT_TICK_VERIFY_STALL_US));
+  } else {
+    LOG ("LVGLP", "tick live: %u ms advanced in %d us", Advance,
+         (INT32)LVGL_PORT_TICK_VERIFY_STALL_US);
+  }
+
+  return TRUE;
+}
+
+/**
+  初始化 LVGL 移植层。顺序约束见本文件头注释 1)~7)。
 **/
 EFI_STATUS
 LvglPortInit (
@@ -121,6 +203,12 @@ LvglPortInit (
 
   // 3) 挂 tick —— 必须晚于 lv_init（否则被 memzero，tick 冻结在 0）。
   lv_tick_set_cb (LvglTickCb);
+
+  // 3b) 接通自检（约束 7）：冻结时立刻回滚，别让上层拿到"半条命"的 GUI。
+  if (!LvglTickSelfCheck ()) {
+    PortRollback (2);
+    return EFI_DEVICE_ERROR;
+  }
 
   // 4) 内存钩子自检：alloc/realloc 扩容/收缩三条路径 + 数据回读。
   LvResult = lv_mem_test ();
@@ -172,6 +260,14 @@ LvglPortInit (
 /**
   主循环单次迭代：等一个泵周期，然后跑 LVGL 定时器（indev 读、重绘、flush）。
   见契约头约束：只能 in TPL_APPLICATION 调用。
+
+  TPL 越界的防御手段（本函数返回 VOID、契约不允许 ASSERT，也无法在不改变
+  中断屏蔽状态的前提下主动探测当前 TPL——RaiseTPL 反查是 UB，故用被动判据）：
+    - 在 TPL_HIGH_LEVEL 下 WaitForEvent 按规范返回 EFI_UNSUPPORTED；
+    - 在 TPL_NOTIFY/CALLBACK 下事件不会派发，表现为 WaitForEvent 永不返回
+      （本函数无法自救，只能靠上层遵守约束）。
+  两种情况都不让移植层卡死或崩溃：拿到错误码就退回 Stall，画面继续刷、
+  输入失效，并把根因方向一次性写进日志。
 **/
 VOID
 LvglPortPoll (
@@ -189,13 +285,19 @@ LvglPortPoll (
     Status = gBS->WaitForEvent (1, &mPumpEvent, &Fired);
     if (EFI_ERROR (Status)) {
       //
-      // 罕见：事件被固件/上层破坏（例：更高 TPL 下被调用返回 EFI_UNSUPPORTED）。
-      // 不致命——退回 Stall 维持显示节拍，但输入将失效，记一次日志便于实机定位。
-      // 不在每帧打日志：这里加一次性抑制。
+      // 罕见：事件被固件/上层破坏。错误码即指纹——EFI_UNSUPPORTED 基本等价
+      // 于"在 TPL_HIGH_LEVEL 下被调用"（契约违规），EFI_INVALID_PARAMETER 说明
+      // 事件已被别处 CloseEvent。不致命：退回 Stall 维持显示节拍，输入失效。
+      // 热路径禁 LOG（见 LogOps.h），故用一次性抑制位 mPumpWaitLogged。
       //
-      if (!mPumpDegraded) {
-        LOG ("LVGLP", "WaitForEvent failed: %r, falling back to Stall", Status);
-        mPumpDegraded = TRUE;
+      if (!mPumpWaitLogged) {
+        mPumpWaitLogged = TRUE;
+        mPumpDegraded   = TRUE;
+        LOG ("LVGLP", "WaitForEvent failed: %r (pump dead; check TPL_APPLICATION constraint), falling back to Stall, input lost", Status);
+        DEBUG ((DEBUG_WARN,
+                "[LvglPort] WaitForEvent returned %r -> event pump unusable, polling loop "
+                "degrades to Stall (input notifications will not be dispatched)\n",
+                Status));
       }
 
       gBS->Stall (1000);
@@ -233,8 +335,9 @@ LvglPortDeinit (
 
   lv_deinit ();
 
-  mPortReady    = FALSE;
-  mPumpDegraded = FALSE;
+  mPortReady       = FALSE;
+  mPumpDegraded    = FALSE;
+  mPumpWaitLogged  = FALSE;
 
   LOG ("LVGLP", "port deinit, text console restored");
 

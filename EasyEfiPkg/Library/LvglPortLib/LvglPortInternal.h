@@ -42,6 +42,53 @@
 #define LVGL_PORT_MIN_HOR  1280
 #define LVGL_PORT_MIN_VER  800
 
+//
+// Blt 源缓冲的每像素字节数。LV_COLOR_DEPTH=32 时 LVGL 的 NATIVE/XRGB8888
+// 与 EFI_GRAPHICS_OUTPUT_BLT_PIXEL（Blue,Green,Red,Reserved）逐字节同序同宽，
+// 这是"零像素转换"的前提，DisplayGop.c 有编译期断言守住 sizeof(BLT_PIXEL)。
+//
+// **行跨距（stride）不写死为 宽*4**：DisplayGop.c 在 init 时用 LVGL 公开
+// API lv_draw_buf_width_to_stride() 实测对齐粒度（LV_ROUND_UP(w*bpp/8,
+// LV_DRAW_BUF_STRIDE_ALIGN)，且可被 draw unit handler 覆盖）。理由见该文件
+// 头"为什么必须实测 stride"：若 LvglLib 把 LV_DRAW_BUF_STRIDE_ALIGN 从 1
+// 调到 64（NEON/AVX 优化的常规做法），硬写 宽*4 会让 DIRECT 每行错位、
+// PARTIAL 越界读，而且 lv_display_set_buffers 里的 stride*h <= buf_size
+// 断言会先一步 while(1) 挂死整机。
+//
+#define LVGL_PORT_BYTES_PER_PIXEL  4
+
+/// AllocatePool 返回值到 LV_DRAW_BUF_ALIGN 的最大补齐余量（字节）。
+/// LVGL 的 lv_display_set_buffers 有一条**不受 LV_USE_ASSERT_* 控制**的
+/// `buf1 == lv_draw_buf_align(buf1, cf)` 断言，而 EDK2 池分配只保证 8 字节
+/// 对齐：当前 lv_conf 的 LV_DRAW_BUF_ALIGN=4 恰好躲过，但那是巧合。
+/// DisplayGop.c 的 GopAllocAligned 因此按"多要这点余量 + 用 LVGL 自己的
+/// lv_draw_buf_align() 抬指针"分配，原始指针另存用于 FreePool。
+/// 64 >= 任何现实对齐粒度（NEON/AVX 常用 32/64），调大 lv_conf 也不会破。
+///
+#define LVGL_PORT_ALIGN_SLACK  64
+
+/* ---- TickTimer.c / LvglPort.c：tick 接通自检阈值 ---- */
+
+/// 自检窗口（微秒）：Stall 20ms，量一次 lv_tick_get() 的推进量。
+/// 只在 LvglPortInit 跑一次；窗口太短会被 LVGL 的 UINT32 毫秒截断噪声吃掉。
+#define LVGL_PORT_TICK_VERIFY_STALL_US  20000
+
+/// 一个自检窗口内至少推进的毫秒数。为 0 = tick 冻结（LVGL 只画得出第一帧）。
+#define LVGL_PORT_TICK_VERIFY_MIN_MS  1
+
+/// 一个自检窗口内最多推进的毫秒数（= 窗口时长 × 8 倍容差，随 STALL_US 联动，
+/// 免得调窗口后这里悄悄失配）。
+/// 超界 = 频率标定失败退到 1MHz 常量而真实计数器远快于此（X64 TSC
+/// 3GHz → 快 ~3000 倍），表现为每帧全量重绘 + 按键自动重复 + CPU 满载。
+#define LVGL_PORT_TICK_VERIFY_MAX_MS  ((UINT32)(LVGL_PORT_TICK_VERIFY_STALL_US / 1000 * 8))
+
+/// tick 自检失败是否致命。默认致命（1）：tick 冻结时屏幕卡在第一帧、
+/// 所有动画/焦点/长按都死，比"根本没有 GUI"更难解释，故让上层干净退回
+/// TUI。现场取证想看画面时把 INF 里加 -DLVGL_PORT_TICK_VERIFY_FATAL=0。
+#ifndef LVGL_PORT_TICK_VERIFY_FATAL
+#define LVGL_PORT_TICK_VERIFY_FATAL  1
+#endif
+
 /* ---- TickTimer.c：节拍标定（只读计数器 + Stall，不触 LVGL 状态） ---- */
 
 /**
@@ -49,6 +96,15 @@
   之前、且 LvglPortInit() 内部调用（含一次 100ms Stall，启动耗时可忽略）。
 **/
 VOID LvglTickInit (VOID);
+
+/** 标定得到的计数器频率（Hz）；未标定时为 0。供诊断日志读取。 */
+UINT64 LvglTickGetFreqHz (VOID);
+
+/**
+  gBS->Stall 标定是否成功（TRUE）还是走了架构兜底（FALSE，见 TickTimer.c
+  头注释的兜底链）。兜底时 tick 速率不可信（通常偏快），但不会为 0/除零。
+**/
+BOOLEAN LvglTickCalibrated (VOID);
 
 /* ---- DisplayGop.c：GOP display 装配 ---- */
 
@@ -70,10 +126,12 @@ VOID GopDisplayGetResolution (UINT32 *Hor, UINT32 *Ver);
 /** display 与后备缓冲是否已建立（DIRECT/PARTIAL 任一均算就绪）。 */
 BOOLEAN GopDisplayReady (VOID);
 
-/* ---- AArch64GetSystemCount.S：AARCH64 汇编节拍源（GCC 语法） ---- */
+/* ---- AArch64GetSystemCount.S：AARCH64 汇编节拍源（GNU as 语法，ELF） ---- */
 #if defined (MDE_CPU_AARCH64)
 
-/** 读 CNTPCT_EL0 物理计数（64bit 单调；EL1 读不受 CNTKCTL_EL1.EL0PCTEN 门控）。 */
+/** 读 CNTPCT_EL0 物理计数（64bit 单调；UEFI 应用跑在 EL1，EL1 读不受
+    CNTKCTL_EL1.EL0PCTEN 门控——那位只管 EL0；也不会被 CNTHCTL_EL2.EL1PCTEN
+    陷入 EL2——那条同样只 trap 低特权级访问）。 */
 UINT64 AArch64GetSystemCount (VOID);
 
 /** 读 CNTFRQ_EL0（系统计数器标称频率 Hz；标定失败时的兜底来源）。 */
