@@ -13,6 +13,7 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  RedfishPkg/RedfishPkg.dec   # Contract/JsonDom.h under -DUEFI_BUILD includes <Library/JsonLib.h> (same as Launcher/ConfigCoreLib)
   EasyEfiPkg/EasyEfiPkg.dec
 
 [LibraryClasses]

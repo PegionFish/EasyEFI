@@ -2,7 +2,7 @@
   GuiCoreLib — GUI 视图模型纯逻辑实现（S22；宿主可测，UEFI 同码）。
 
   纪律（AGENTS.md 编码纪律）：
-    - 只 include Contract/*.h，不触 gBS/gRT/LVGL；
+    - 只 include Contract 下的 .h，不触 gBS/gRT/LVGL；
     - 内存一律 MemAlloc/MemFree（宿主后端 = EfiCompatLib/host/EfiMemHost.c）；
     - 禁 wcs*；字符串操作全部走本文件的 bounded 助手。
 
@@ -1360,7 +1360,6 @@ STATIC CONST CHAR8 *const kZhActShell     = "返回 Shell";
 STATIC CONST CHAR8 *const kZhActBootMenu  = "固件启动项子菜单";
 STATIC CONST CHAR8 *const kZhActBootNum   = "启动指定固件项";
 STATIC CONST CHAR8 *const kZhActReset     = "重启电脑";
-STATIC CONST CHAR8 *const kZhActUnknown   = "执行条目";
 STATIC CONST CHAR8 *const kZhArchMismatch = "架构不适用（本机不是 ";
 STATIC CONST CHAR8 *const kZhArchClose    = "）";
 STATIC CONST CHAR8 *const kZhDangerSuffix = " | 高危操作，将二次确认";
@@ -1425,7 +1424,7 @@ STATIC VOID FillWorkRow (GUI_MENU_ROW *R, CONST CONFIG_ITEM *Item, UINTN Index, 
   GuiViewAsciiToU16 (Item->Name, R->Name, CapN);
 
   /* 后缀/路径文法判定在 CHAR8 上做（Item->Path 已被 schema 保证 ASCII） */
-  n = EfiStrLen (Item->Path);
+  for (n = 0; Item->Path[n] != 0; n++) ; /* EfiStrLen 吃 CHAR16；Path 是 CHAR8 */
   if (n >= 4) {
     CHAR8 L[5];
     for (i = 0; i < 4; i++) {
@@ -1933,7 +1932,7 @@ VOID GuiViewFormatMtime (UINT64 UnixSec, CHAR16 *Out, UINTN Cap) {
     U16Cat (Out, Cap, U16 ("----------"));
     return;
   }
-  EpochToUtc (UnixSec, &Y, &Mon, &D, &H, &Mi);
+  EpochToUtc (UnixSec, &Y, &Mo, &D, &H, &Mi);
   U16CatUint (Out, Cap, Y);
   U16CatChar (Out, Cap, '-');
   U16CatPad2 (Out, Cap, Mo);

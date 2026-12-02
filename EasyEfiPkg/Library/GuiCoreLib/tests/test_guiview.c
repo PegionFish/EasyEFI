@@ -768,7 +768,7 @@ TEST (t22_10_fm_build_sort) {
   ASSERT_OK (GuiViewFmBuild (&V, NULL, 0, NULL, NULL, 0, 0, &G_Vp1280, GUI_FONT_PX_SMALL));
   ASSERT_EQ (V->RowCount, 0);
   ASSERT_TRUE (IsU16 (V->Path, "/"));
-  ASSERT_TRUE (IsU16 (V->CapacityText, Z ("容量未知")));
+  ASSERT_TRUE (IsSame (V->CapacityText, "容量未知"));
   GuiViewFmFree (V);
   ASSERT_EQ (GuiViewFmBuild (&V, NULL, 3, NULL, NULL, 0, 0, &G_Vp1280, 16), EFI_INVALID_PARAMETER);
 }
@@ -1013,7 +1013,7 @@ TEST (t22_13_codec_edges) {
   }
   ASSERT_EQ (GuiViewU16ToUtf8 (U, NULL, 0), EFI_INVALID_PARAMETER);
   ASSERT_OK (GuiViewU16ToUtf8 (NULL, A, sizeof (A)));
-  ASSERT_TRUE (IsU16 (A, ""));
+  ASSERT_EQ (A[0], 0); /* IsU16 首参是 CHAR16；A 是 CHAR8，原意即空串 */
 
   /* 标记文本：灰显 '-'、危险 '!'、正常空串（不依赖图标/字体） */
   {
@@ -1723,6 +1723,7 @@ TEST (t23_8_typeahead_no_hit) {
     ASSERT_EQ (H, 1);
     GuiViewTypeAheadReset (&T);
     ASSERT_TRUE (FeedCh (&T, 'z', GUI_MOD_NONE));
+    R = 4242;                                  /* 哨兵重挂：上一次 'b' 命中已把 R 写成 1 */
     ASSERT_EQ (GuiViewTypeAheadLocate (&T, L, 3, NULL, GUI_TYPEAHEAD_NONE, &R, &H), EFI_NOT_FOUND);
     ASSERT_EQ (R, 4242);
   }
@@ -1730,13 +1731,17 @@ TEST (t23_8_typeahead_no_hit) {
   /* 空列表 / NULL 参数 / T=NULL：都是"别动视图" */
   GuiViewTypeAheadReset (&T);
   ASSERT_TRUE (FeedCh (&T, 'b', GUI_MOD_NONE));
+  R = 4242;
   ASSERT_EQ (GuiViewTypeAheadLocate (&T, G_LblP, 0, NULL, GUI_TYPEAHEAD_NONE, &R, &H),
              EFI_NOT_FOUND);
   ASSERT_EQ (R, 4242);
+  R = 4242;
   ASSERT_EQ (GuiViewTypeAheadLocate (&T, NULL, G_LBL_N, NULL, GUI_TYPEAHEAD_NONE, &R, &H),
              EFI_INVALID_PARAMETER);
+  R = 4242;
   ASSERT_EQ (GuiViewTypeAheadLocate (&T, G_LblP, G_LBL_N, NULL, GUI_TYPEAHEAD_NONE, NULL, &H),
              EFI_INVALID_PARAMETER);
+  R = 4242;
   ASSERT_EQ (GuiViewTypeAheadLocate (NULL, G_LblP, G_LBL_N, NULL, GUI_TYPEAHEAD_NONE, &R, NULL),
              EFI_NOT_FOUND);
   ASSERT_EQ (R, 4242);
