@@ -85,3 +85,72 @@ bash scripts/qemu-run.sh --arch x64 --image test.img --expect expect.txt --timeo
   `-p <lib.inf>` 独立构建在 stable202608 的 build.py 会崩溃（error C0DE）。碎片已含双段。
 - `EFI_STATUS`/`EFI_UNSUPPORTED` 定义在 `<Uefi.h>`（UefiBaseTypes.h），不在 `<Base.h>`；
   EfiCompat.h UEFI 分支已改 include Uefi.h。
+
+## S22 图形栈构建接线（2026-12-03）
+
+本节只写**本机读文件即可核实**的事实；凡需上机才能定论的，一律列进最后的"待裁决"，
+不写成结论。原因：本轮多条并行流各自给了互相矛盾的"服务器实测"口径，其中至少两条
+经回读仓库证伪（详见下）。
+
+### 命令入口（Fedora 原生，无 Docker）
+
+```bash
+# 0) LVGL 镜像：third_party/lvgl/src 被嵌套 .gitignore 排除，构建机上必须先取
+bash third_party/lvgl/fetch.sh            # 服务器无外网 → --from-file <tar>，见 docs/pins/S22-lvgl.md
+
+# 1) 自下而上单模块；工具链按架构取默认（AARCH64=GCC 原生、X64=CLANGDWARF），第三参数可省
+bash build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf            AARCH64
+bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf    AARCH64
+bash build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf  AARCH64
+bash build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64  # 无烘焙产物也要过
+bash build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf        X64
+bash build-one.sh EasyEfiPkg/Application/GuiMini/GuiMini.inf        AARCH64
+
+# 2) 纯逻辑层宿主单测（最便宜的一层，别跳过；旧 run-tests 二进制要先 rm）
+cd EasyEfiPkg/Library/GuiCoreLib && rm -f tests/run-tests* && make -f host.mk test
+
+# 3) GUI 冒烟：判据打在合并证据转录上，不是串口（docs/gui-verification.md §1）
+sudo bash scripts/qemu-gui-smoke.sh --arch aa64                    # 默认 --expect tests/expect/gui-aa64.txt
+sudo bash scripts/qemu-gui-smoke.sh --arch x64 --timeout 420       # X64 走 TCG，光引导约 2 分钟
+```
+
+### 已核事实（读仓内文件得出）
+
+- `scripts/build-one.sh`（仓库版，`bash -n` 通过，**从未真跑过**）：架构名归一化
+  （AA64/ARM64→AARCH64、X86_64/AMD64→X64）、工具链按架构取默认、`EASYEFI_WS`/`EDK2_DIR`
+  可覆盖、`edksetup.sh --reconfig` 失败不再被静默吞掉、第 5 个参数起原样追加给 `build`。
+  它**没有** `--record`，也不会写 `tests/expect/`。构建机上的 `~/EasyEFI/build-one.sh`
+  是另一份更短的老脚本，两者别再混为一谈（有流把后者的行为记成了前者）。
+- 平台 DSC 的聚合方式是 `!include <模块>/module.dsc.inc`（HEAD 已有 16 条）；S22 的 6 条
+  `!include` 目前只在本地工作树、**未提交**。`LvglLib`/`GuiCoreLib`/`GuiDemo` 三个碎片含
+  `[Components]`，`LvglPortLib`/`LvglInputLib`/`LvglFontCjkLib` 只含 `[LibraryClasses]`。
+- `EasyEfiPkg.dec` 没有 `[LibraryClasses]` 段（库类靠 INF 自列 + 碎片映射）；任何链 `LvglLib`
+  的模块必须同时链 `LvglPortLib`（`lv_mem_*_core`），`CompilerIntrinsicsLib` 的具名映射在
+  `EasyEfiPkg/Library/LvglLib/module.dsc.inc:14`。
+- 字体层"没有烘焙产物也必须编译过"是硬要求：`CjkFont.c:133-140` 用 `__has_include` 探测
+  `LvglFontCjkBaked.h` / `generated/LvglFontCjkBaked.h`，探测不到就让 ① 层退化成空表哨兵；
+  烘焙脚本 `tools/font/gen-cjk-font.sh:5-7` 产出的正是这三个名字（`.c` / `baked-fonts.inc` /
+  聚合头），另有 `--check-only` 与 `tools/font/check.sh` 做四处一致性校验。
+
+### 待裁决（必须上机，且**串行**跑——edk2 build 不可并发）
+
+1. **`-m` 到底要不要模块在 DSC `[Components]` 里。** 本节 S00 踩坑记录（上方第 84 行）说
+   "必须列入"，`scripts/build-one.sh` 新预检 1 据此实现；但两条服务器流报告"DSC 没有 S22
+   include 时 `LvglPortLib` / `GuiDemo` 的 `-m` 构建照样走到链接"。二者互斥，且决定预检 1
+   该删还是该留、6 行 `!include` 该提交还是该回滚。复验（在未加 include 的 DSC 上）：
+   ```bash
+   grep -n "LvglPortLib.inf" EasyEfiPkg/EasyEfiPkg.dsc EasyEfiPkg/Library/LvglPortLib/module.dsc.inc
+   bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64; echo rc=$?
+   ```
+   预期二选一：`rc=0` → 预检 1 与 S00 那条记录都需改写；报 `not a component of active
+   platform` → 6 行 include 是必需项，先提交再接别的。
+2. **构建日志里 `FVFREE` 的读法。** 它是 FV 的**剩余**字节数，不是需求字节数；有流把它当成
+   "GuiDemo 需要 3.8 MB 所以放不下 3 MiB 区"，据此断言 GUI 进镜像会溢出。要判断 GuiDemo 装不装得下，
+   要看 `.efi` 实际大小与 `FVFREE` 的变化量，别只读一个数：
+   ```bash
+   grep -nE "FVFREE|Space Size|GuiDemo.efi" .build-GuiDemo-aa64.log | tail -20
+   ```
+3. **GuiDemo/GuiMini 进不进镜像**：按裁定本轮 `scripts/integrate.sh` 与 `boot/startup.nsh`
+   不改，所以两者都不会出现在镜像里；`tests/expect/gui-{aa64,x64}.txt` 里的
+   `LOG-ASSERT name=pointer_hit`、`GUI-ASSERT id=g1-hover-dirty` 因此是注释状态，放开必红。
+
