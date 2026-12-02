@@ -1,4 +1,4 @@
-# EasyEFI 交接文档（2026-11-27，S19 已提交 d070173）
+# EasyEFI 交接文档（2026-11-27，S19 已提交 d070173；S22 图形栈基座进行中，见 §0.9）
 
 > 一句话现状：**镜像已修好并重建（SHA 2aed1d10…），但 U 盘里还是旧镜像**；下一步是重刷 U 盘并让用户在 ARM PC（4K 屏）上复验。代码改动已提交为 `d070173`（main）。
 
@@ -37,6 +37,23 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 6. 阶段性回报附 commit 摘要（前 7 位 + 标题）。**Windows 侧的恒脏文件**：8 个 `*.sh` / `*.command` / `fetch.sh` 会因 NTFS 无执行位显示 `mode change 100755 => 100644`，属本地假象，**不得提交**（提交会让构建机丢执行位）——`git add` 一律点名路径，禁止 `git add -A` / `git add .`。
 7. 沿用既有裁定：**只本地 commit，不 push**。
 8. **开发任务拆成多个 subagent 并发执行**（提效）。每批开工前先切成互不依赖的工作单元（按模块/目录），并明确**文件所有权**：禁止两个 agent 同时改同一文件 / 同一 INF / 同一 `module.dsc.inc`。`EasyEfiPkg/EasyEfiPkg.dsc`、`scripts/integrate.sh`、`boot/startup.nsh` 为 **leader 独占**，子任务只提需求不直接改。共享接口先定契约（`Include/Contract/*.h`）再并行；子任务互不等待，靠契约与文档对齐，真有串行依赖的单独排后。汇合后逐块验证、逐块 commit；回报时说明拆分方式、并行路数、各自产出与 commit 摘要。
+
+---
+
+## 0.9 S22 图形 GUI 技术基座（2026-12-03 快照）
+
+本轮范围按用户裁定收敛为**架构分层与技术基座**，不做界面风格选型（A/B/C/D）、不迭代 mockup、不打磨控件外观。`docs/ui-mockups.html`（键盘优先参考页，已实证）与 `docs/lvgl-gui-design.md` 保留不动，作为后续前端讨论素材。
+
+**已入库（逐模块 commit，均"未编译"）**：`c130bc9` LVGL 上游获取与 pin → `bad7b96` LvglLib（lv_conf.h + 311 TU 源清单 + 门面头）→ `e5c7665` LvglPortLib（GOP 显示 / tick / 内存钩子 / 1ms 事件泵）→ `4b0d58a` LvglInputLib（键盘第一等、指针可选）→ `be547b5` 字体管线（fetch.sh + LvglFontCjkLib 四级降级 + tools/font）→ `6955b91` QEMU 指针注入与像素断言 → `f97141e` 设计文档。**上层（GuiCoreLib / GuiView.h / GuiDemo / gui-verification）此刻仍未提交**，正在按 §6.2 键位收敛。
+
+**本轮实测的两条接线事实（省得下一个人再查）**：
+
+- 本仓惯例是**库类不在 `EasyEfiPkg.dec` 声明**（DEC 里没有 `[LibraryClasses]` 段），类名只出现在模块 INF 的 `[LibraryClasses]` 与各 `module.dsc.inc` 的 `[LibraryClasses]` 映射里；既有 TuiWidgetLib/EfiCompatLib 等一直这么编，S22 新库沿用同一写法，不需要动 DEC。
+- 交叉检查通过（2026-12-03，静态 grep）：凡在 INF 里消费 `LvglLib` 的模块（LvglPortLib / LvglInputLib / LvglFontCjkLib / GuiDemo）**都同时列了 `LvglPortLib`**（`lv_mem_*_core` 符号在那里）；`CompilerIntrinsicsLib|MdePkg/...` 的显式映射在 `EasyEfiPkg/Library/LvglLib/module.dsc.inc:14`，DSC 侧不缺。
+
+**DSC 接线状态**：`EasyEfiPkg/EasyEfiPkg.dsc` 已加 6 行 `!include`（GuiCoreLib + 四个 LVGL 库 + GuiDemo，顺序即依赖方向），**刻意与上层模块同批提交**，避免历史上出现"引用了不存在目录"的坏 commit。回滚杠杆：注释这 6 行即回到纯 TUI 平台构建。GuiDemo **只"能被编出来"**——是否进 integrated 镜像由 `scripts/integrate.sh` + `boot/startup.nsh` 决定，那两处本轮按裁定保持未改。
+
+**里程碑目标**：先在真机或 QEMU 上起一个最小可运行窗口（GOP + tick + 内存 + 事件泵四地基），再谈界面。
 
 ---
 
