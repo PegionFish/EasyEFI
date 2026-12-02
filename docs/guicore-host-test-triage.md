@@ -45,7 +45,8 @@ cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test   # 需要 gcc + ASan/U
 
 ## 3. 重跑后要回填的东西
 
-1. ①：各键位表正文的**实际字符数**（决定 `GUI_VIEW_STATUS_CHARS` 抬到多少，或要不要自适应省略分隔符）。
+1. ①：各键位表正文的**实际字符数** → 已用静态模拟量出（见 §5），真跑一次只是复核；仍要抬的
+   是 `GUI_VIEW_STATUS_CHARS`（或改成自适应）。
 2. ②：用户拍板的 PgDn 口径（视口整页翻 vs 选中跳页），然后同步改 `GuiView.h:140-141` 原文。
 3. ⑤：打印出的 `Rows[].Sub` 原文。
 4. 全绿后：`docs/architecture.md` 的 D-23 行状态改成"宿主回归绿"，
@@ -65,9 +66,58 @@ cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test   # 需要 gcc + ASan/U
 
 补遗写在**文末**而不是各声明旁边，是因为 `GuiView.h` 的行号被 `docs/` 里 83 行引用依赖
 （98 处提及，最大被引行号 675；代码注释 0 处）。插在 `:140` / `:302` / `:504` 旁边会让 188 行
-以后整体下移，一次打废那批引用。本轮改法已实测**前 696 行与 HEAD 逐字节相同**
+以后整体下移，一次打废那批引用。那次改法实测**前 696 行与 HEAD 逐字节相同**
 （`diff <(git show HEAD:$F | head -n 696) <(head -n 696 $F)` 空输出）⇒ 引用零漂移。
+**同日后续**：`:329` 那句"glue 可用 PCD 覆盖"与本文件 `:162-164`（"纯逻辑层不吃 PCD……勿为它动
+EasyEfiPkg.dec"）互相打架，且 `EasyEfiPkg.dec:11-15` 里确实没有对应 PCD（`GuiDemoCore.c:1228/1490`
+直接用宏）⇒ 已把 `:329` 的注释改成与 `:162-164` 一致。**行内替换、总行数仍 736**，上面那条
+逐字节 diff 现在只剩 `329c329` 一处，引用依旧零漂移。
 
 校验口径：`tools/check-comments.sh EasyEfiPkg/Include/Contract/GuiView.h` 0 发现、首 3 字节无 BOM、
 `tools/check-secrets.sh` 全绿。**没有编译**——本机无 cc/gcc/make，改动虽只涉及注释文本，
 仍要在有工具链的机器上过一次 `make -f host.mk test` 才算闭环。
+
+## 5. ①号红的量级：键位条到底差几个字符（静态模拟，不跑 C）
+
+本机没有 C 编译器，但 ① 的**大小问题**不需要跑 C 就能定量：`GuiViewKeyBarBuild` 的占用完全由
+三张契约表的字面量决定。`tools/keybar-length.pl` 照抄了 C 的四条判据（`KeyShownInBar` / `KeyIsDup` /
+`KeyZh(CutParen)` / `Need` 递推），每次重新解析 `GuiView.c`，所以表格一改数字就跟着改：
+
+```bash
+perl tools/keybar-length.pl                                    # 默认 CAP=256，读 EasyEfiPkg/Library/GuiCoreLib/GuiView.c
+perl tools/keybar-length.pl <GuiView.c> 288                    # 换 CAP 看会不会截断
+```
+
+单位是 **UCS-2 字符**（C 侧 `U16Len`），不是 UTF-8 字节——中文说明按字符计，这正是 256 这个
+容量当初显得够用的原因。2026-12-03 的实测（`GuiView.c` 工作区版本，三张表 19/23/21 条）：
+
+| 表 | 条数 | Zones 过滤 | 成对去重 | 候选 | 全上屏需要（截括号） | 256 下实际 | 结果 |
+|---|---|---|---|---|---|---|---|
+| `GuiViewKeysMenu` | 19 | 2 | 4 | 13 | 212 | 13 条 / 212 | **不截断** |
+| `GuiViewKeysList` | 23 | 2 | 4 | 17 | **268** | 16 条 / 250 | **截断**：第 17 条要 268 > 256 |
+| `GuiViewKeysEditor` | 21 | 0 | 6 | 15 | 237 | 15 条 / 237 | 不截断（差 19 就到顶） |
+
+三条结论：
+
+1. **只有 List 溢出，溢出 12 字符**（268 vs 256）。上报口径"需要 257"偏小 11 字符，
+   且"257"听起来像"再加一个字符就好"，会让人误选"抬 1 个字符"这种没零头的修法。
+2. **被丢掉的那一条恰好是 `Ctrl+Q 退出图形界面`**（List 表最后一条）。按键盘优先的裁定，
+   这是最不该在底部条消失的键——①的用户可见后果不是"少一条提示"，而是**退出键在 FM 页的
+   键位条上不出现**（Enter/Esc 仍能用，所以 QEMU 手测容易漏）。
+3. 抬到 **288** 三张表全部零截断（2026-12-03 复核：List 17 条 / 正文 267 / 含 NUL 268，
+   剩 20 字符 ≈ 还能塞一条典型键位；`perl tools/keybar-length.pl <GuiView.c> 288` 可复跑）；
+   抬到 320 则连"说明不截括号"的 375 也还差 55，**不要**为 375 抬容量——`KeyZh` 的截括号是
+   刻意的（键位条只有一行 48px），保留截断、把容量抬到 288 才是对齐设计意图的最小改动。
+   另一个更省 flash 的选项是"装不下时省略 3 字符分隔符"，但那会让相邻键粘在一起，不如抬容量直白。
+   **抬容量的代价要认账**：`GUI_VIEW_STATUS_CHARS` 不只是 `KeyBar[]`（`GuiView.h:445`），它同时是
+   `Breadcrumb`（`:560`、`:603`）、状态栏 `Line`（`:669`）与 `ErrorText`（`:674`）、核心的
+   `Message`/`KeyBarText`（`GuiDemoCore.h:50`、`GuiDemoCore.c:102`、`:118`）的尺寸，还经
+   `GuiLvgl.c:86` 的 `LV_TEXT_CAP = ×3+4` 决定 UTF-8 暂存，并出现在栈上（`GuiView.c:282` 的
+   `Tmp[]`、`GuiLvgl.c:1088` 的 `Buf[]`）⇒ 256→288 是"每个这样的数组各 +64 字节"，不是一处 +64。
+   静态算下来仍然很小，但这条要在真机上用 `SizeOf`/map 复核，别只看本文就下结论。
+
+顺带钉掉一条**曾被怀疑、其实不成立**的矛盾：`test_guiview.c` 的 `t23_11_keybar_single_source`
+断言底部条里出现 `Tab` 与 `Shift+Tab`，看起来像 `KeyShownInBar` 的"页面级键"过滤会把它们挡掉——
+实际不会：`Z_NAV = GUI_FZ_BASE_MASK`（`GuiView.c:489`）= LIST|HEADER|TOOLBAR，**含 LIST 位**，
+而 `KeyShownInBar` 判的是 `Zones & Z_LIST`（`GuiView.c:703`）⇒ Z_NAV 的行照旧进条。被挡的只有
+`Z_DLG`（Y/N）。所以那条断言与实现一致，**不要"顺手修测试"**。
