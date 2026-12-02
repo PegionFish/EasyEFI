@@ -180,7 +180,8 @@ lv_mem_monitor_core/lv_mem_test_core`（全集见 `AGENTS.md:88`，与 `LvglPort
 
 **R10 阈值走 PCD。** `EasyEfiPkg.dec:11-15` 现有 4 个 token（`PcdEditorMaxFileSize`/`PcdPreviewMaxBytes`/
 `PcdUndoDepth`/`PcdSkipTimeoutDefault`）**全部服务 TUI 时代，GUI 栈一个都没有**（实测 DEC 无 `PcdLvgl*`/`PcdCjk*`/`PcdGui*`）。
-GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1200`（注释称"glue 可用 PCD 覆盖"，DEC 无此 token
+GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1200`（注释同日已改成"纯逻辑层
+不吃 PCD"，与该文件 `:162-164` 一致；DEC 无此 token
 也没人覆盖）、`LvglFont.h:48-51` 四个 `CJK_FONT_*` 容量/档数、`LvglFont.h:58-59` 默认字号 20/26；`LvglPortLib.inf`
 末尾把 DIRECT/PARTIAL 留成 `-DLVGL_PORT_RENDER_PARTIAL` 开关并注明"接线后可提升为 PCD"。→ 规则与现实不符（§6 D-5）。
 
@@ -328,8 +329,8 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 ### 5.3 读/写边界
 
-- **配置（只读）**：`launcher.json` 在 P3，由 `ConfigCoreLib` 校验；读不到即内置菜单（`LauncherGlue.c:601` 的
-  `LoadConfig` 语义 + `GuiView.h:437-445` 的 `GUI_MENU_SOURCE.Cfg=NULL`）。
+- **配置（只读）**：`launcher.json` 在 P3，由 `ConfigCoreLib` 校验；读不到即内置菜单（`LauncherGlue.c:600-603` 的
+  `LoadConfig` 语义 + `GuiView.h:453-454` 的 `GUI_MENU_SOURCE.Cfg=NULL`）。
 - **日志（只写）**：`P3` 的 `.easyefi\logs\easyefi-<N>.log` + 降级路径 `.easyefi-logs`（`LogLib.c:27-28`；根因是
   `.easyefi` 出厂是 42B 标记文件，其下建不了子目录，见 `AGENTS.md:68`）。每条立即 Flush，句柄跨 `StartImage` 存续
   （`Contract/LogOps.h:44-48`）。
@@ -350,7 +351,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 | 编号 | 债项 | 证据（文件:行） | 影响（阻断=功能不成立 / 隐性=能跑但迟早踩 / 维护=只影响一致性） | 处置顺序 |
 |---|---|---|---|---|
-| D-1 | ~~契约注释引用**不存在的** API `LvglPortTickMs()`~~ **已修（42da75f）** | `Contract/GuiView.h:160-161` 现写明用 `LvglTickGetMs`（`Contract/LvglPort.h:100`、`LvglPortLib/TickTimer.c:129`），并把"本仓从未导出过 LvglPortTickMs"作为警示留在注释里；`docs/lvgl-gui-design.md:241`、`docs/gui-verification.md:506` 两处同源口径已跟改 | 已消除 | 完成 |
+| D-1 | ~~契约注释引用**不存在的** API `LvglPortTickMs()`~~ **已修（42da75f）** | `Contract/GuiView.h:160-161` 现写明用 `LvglTickGetMs`（`Contract/LvglPort.h:100`、`LvglPortLib/TickTimer.c:129`），并把"本仓从未导出过 LvglPortTickMs"作为警示留在注释里；`docs/lvgl-gui-design.md:241`、`docs/gui-verification.md:516` 两处同源口径已跟改 | 已消除 | 完成 |
 | D-2 | 事件循环归属不一致：3 个应用在 glue，Editor 在 core | `LauncherGlue.c:643`、`FileManagerGlue.c:268`、`GuiDemo/UefiMain.c:580` vs `EditorCore.h:36`（`EdRun`） | 维护 | 4 |
 | D-3 | "core 只依赖 Ops 表"与现实不符：Editor 无 Ops 表，其余 core 也直调契约函数 | `EditorCore.h:4-6`、`LauncherCore.c`（45 处 `Tui*` 调用）、`LauncherCore.h:84` | 维护（规则文本需改写，不是代码改） | 3 |
 | D-4 | GUI→TUI 回退路径**未实现**：`LvglPortDisplayReady()` 无应用调用点；GuiDemo 失败即退出 | `Contract/LvglPort.h:102-110`；`GuiDemo/UefiMain.c:476-485`；调用点仅 `InputMouse.c:604`、`CjkFont.c:1309/1498` | 阻断（裁定 1 的落空面） | 2 |
@@ -372,7 +373,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-20 | 文档把 lvgl 的忽略规则归给根 `.gitignore`，实际在嵌套文件 | 根 `.gitignore` 无 `third_party/lvgl` 条目；`third_party/lvgl/.gitignore:2` 才是生效项（`git check-ignore -v` 实测） | 维护 | 9 |
 | D-21 | GuiDemo 的渲染层占了 `LV_` 前缀：7 个**本模块私有**宏用了 LVGL 的命名空间 | `Application/GuiDemo/GuiLvgl.c:85-91`（`LV_MAX_ROWS`/`LV_TEXT_CAP`/`LV_HELP_CAP`/`LV_NAME_CACHE`/`LV_SUB_CACHE`/`LV_LINE_BYTES`/`LV_NUM_CHARS`）；实测 `third_party/lvgl/src` 现在**没有**同名宏 ⇒ 当前无冲突，是抢注而非碰撞 | 维护（升级 LVGL 时同名宏会变成静默改值，`-Wmacro-redefined` 不一定开） | 6（改成 `GDLV_*` 是纯本地替换，风险极低） |
 | D-22 | 内网构建机地址（`用户@私有 IPv4`）曾写进 tracked 脚本/文档，仓库是**公开**的；本轮手工清干净，**现在有机器门禁**：`tools/check-secrets.sh` | 清理前 8 处 / 6 文件：`third_party/fonts/fetch.sh:105`、`third_party/lvgl/fetch.sh:72`、`scripts/qemu-gui-smoke.sh:14`、`docs/font-cjk-budget.md:235`、`docs/gui-verification.md:4/67/320`、`docs/lvgl-gui-design.md:372`（均为注释/help 文本，无功能耦合）。现在对 tracked 文件 grep 那台主机的 IPv4 字面量（含 `\.` 转义写法）无命中，`@{u}` 亦无命中 ⇒ **`origin/main` 从未含它**，这是防未来 push 泄漏而非补已泄漏。**本行刻意不复述那个地址**——上一版写了 grep 命令原文，等于把它又请回仓库。用户名 `bob` 仍在 20+ 个 tracked 文件里（`/home/bob/etest` 一类脚本默认 workdir、HANDOFF.md、旧 .log），那是有功能缺省的字符串，批量替换要动已入库脚本，本轮刻意不做 | 隐性（一次粘贴即公开泄漏；同目录另有 `.psacowork/tmp_askpass.cmd` 明文口令，靠 `.gitignore:33/34` 挡着） | 2（2026-12-03 已落机器门禁：`tools/check-secrets.sh`，用法/实测/局限见 `docs/build-recipe.md` 的"公开仓库卫生门"。**仍缺的是接线**——本仓库没有自建 `.git/hooks`，也没有 CI，所以它靠人在 push 前主动跑；`--self-test` 只能证明检测器没坏，证明不了有人跑过） |
-| D-23 | GuiCoreLib 的宿主回归还红着 5 条 ⇒ "核心视图逻辑有宿主锁"这个前提**目前不成立** | 逐条定责见 `docs/guicore-host-test-triage.md`（①键位条 Cap 语义没进契约、且装不下时**整条绑定被静默丢弃**；②`GuiView.h:140-141` 与实现、与测试三方对 PgDn 口径不一致；③④测试期望与 `GuiView.h:134` 的"上越界→贴顶"、与 `GuiViewPathNormalize` 的分隔符分工互相矛盾；⑤缺一次带打印的重跑）。跑法：`cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test`（需 cc + ASan/UBSan；本机 `gcc/cc/make` 全 MISSING，**本轮未跑过**）。同日**契约侧**已钉：`GuiView.h` 文末追加"S22 契约补遗"四条（① 的 Cap 语义、④ 的 Normalize 前置条件、② 标注"口径未决不要按字面实现"、以及读码新发现的 `GuiViewKeyHelpBuild` 半行不对称），纯注释且**前 696 行逐字节未动** ⇒ docs 里 83 行 `GuiView.h:行号` 引用零漂移（做法见 triage §4）；`GuiView.c` 与用例仍一行未动 | 阻断（M1/M2 的回归前提）+ 用户可见（键位条少一条提示、PgDn 手感） | 2 |
+| D-23 | GuiCoreLib 的宿主回归还红着 5 条 ⇒ "核心视图逻辑有宿主锁"这个前提**目前不成立** | 逐条定责见 `docs/guicore-host-test-triage.md`（①键位条 Cap 语义没进契约、且装不下时**整条绑定被静默丢弃**；②`GuiView.h:140-141` 与实现、与测试三方对 PgDn 口径不一致；③④测试期望与 `GuiView.h:134` 的"上越界→贴顶"、与 `GuiViewPathNormalize` 的分隔符分工互相矛盾；⑤缺一次带打印的重跑）。跑法：`cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test`（需 cc + ASan/UBSan；本机 `gcc/cc/make` 全 MISSING，**本轮未跑过**）。同日**契约侧**已钉：`GuiView.h` 文末追加"S22 契约补遗"四条（① 的 Cap 语义、④ 的 Normalize 前置条件、② 标注"口径未决不要按字面实现"、以及读码新发现的 `GuiViewKeyHelpBuild` 半行不对称），纯注释且**只追加不插入**（同日唯一一次行内改动在 `GuiView.h:329` 的注释文字，总行数不变）⇒ docs 里 83 行 `GuiView.h:行号` 引用零漂移（做法与后续见 triage §4）；`GuiView.c` 与用例仍一行未动 | 阻断（M1/M2 的回归前提）+ 用户可见（键位条少一条提示、PgDn 手感） | 2 |
 | D-24 | `docs/` 大量用 `文件:行号` 当地图，**行号会漂、且没人记得哪条还有效**；同日已落机器门禁 `tools/check-citations.sh` | 2026-12-03 一天内实撞两次：GuiMini README 的 DSC 行号量的是工作区、HEAD 里没有那些行；给 `GuiView.h` 三处声明**旁边**补注释会让 188 行以后整体下移 = 一次打废 docs 里 83 行引用（所以补遗改成文末追加，见 D-23）。首跑 425 条唯一引用（482 处提及）报 **2 FAIL + 5 WARN**，逐条查到真身后归零：`DisplayGop.c`（73→121）、`GuiDemoCore.c`（1046→1043）、`GuiView.c`（1256→1271）、`GuiView.h`（326→328）、`GuiLvgl.c`（435→438）、`boot/startup.nsh`（6-14→2-13，该文件只有 13 行）、顶层 DSC 的"全文区间"改成**不带行号**（leader 文件，`[Components]` 随并行流增删，写区间必漂）。顺手翻出**一条事实错**：K-15 原写"CLICKED 一族只有不在 group 里的 `UpBtn`"，实际 UpBtn **在** kbd group（`GuiLvgl.c:828`），拦住"回车执行两遍"的是 `OnUpClicked` 自己那道指针过滤（`:493`）⇒ 已就地改写 | 维护（死地图比没有地图更贵：按死行号读码会读到空行或不相干的函数，再把结论写进下一份文档） | 5（门禁已落，口径与局限见 `docs/build-recipe.md` 的"文档行号引用门"；同 D-22 一样**没接 hook/CI**，且它只判越界与空行，判不了"行指对了、事说错了"——K-15 那条正是它查不出来的类型） |
 
 与 `docs/lvgl-gui-design.md:347`（风险登记）的关系：那张表记**技术/外部**风险（LVGL 告警面、BaseTools 相对路径、
@@ -400,7 +401,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:312` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 4. **回退是"应用级"还是"入口级"**：同进程退回 TUI 菜单（需 §3.4-1 的新契约），还是用 `ExecEfi` 重启 TUI
    Launcher.efi（一条链，但要定义退出码与 `EASYEFI_RAN` 语义）。
 5. **中文可显示性的验收口径**：D-6 + D-8 修好前"GUI 中文可用"能不能说？建议写死为"烘焙位图与外置 TTF 未接线前，
-   只承认内置 `lv_font_simsun_16_cjk` 的 1118 字子集 / 16px"（`docs/font-cjk-budget.md:52-62`、`docs/gui-verification.md:523`）。
+   只承认内置 `lv_font_simsun_16_cjk` 的 1118 字子集 / 16px"（`docs/font-cjk-budget.md:52-62`、`docs/gui-verification.md:534`）。
 6. **P3 可写边界**：除 `.easyefi-logs/` 外是否允许写用户配置、书签、临时文件？是否禁止写 ESP？这决定 `FsOps` 的
    WRITE/CREATE 位在哪一层被约束。
 7. **纯逻辑库的 PCD 例外要不要合法化**：`ConfigCoreLib` 的 `#ifdef UEFI_BUILD + <Library/PcdLib.h>` 模式是好做法

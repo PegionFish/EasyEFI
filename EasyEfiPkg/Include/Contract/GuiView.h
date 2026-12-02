@@ -326,7 +326,7 @@ BOOLEAN    GuiViewFocusHas (CONST GUI_FOCUS_STATE *F, UINT32 Zone);
 
 /* ---- 打字直达（type-to-jump） ---- */
 #define GUI_TYPEAHEAD_MAX_CHARS   8      /* 数字最多 8 位（行数量级远小于此） */
-#define GUI_TYPEAHEAD_TIMEOUT_MS  1200   /* 默认静默超时；glue 可用 PCD 覆盖 */
+#define GUI_TYPEAHEAD_TIMEOUT_MS  1200   /* 默认静默超时；纯逻辑层不吃 PCD，见上文 type-ahead 段——勿为它动 DEC */
 
 typedef struct {
   CHAR16  Buf[GUI_TYPEAHEAD_MAX_CHARS + 1];
