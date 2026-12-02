@@ -323,16 +323,20 @@ python3 scripts/qemu-mouse.py --qmp $W/qk.sock --script $W/k01.actions --outdir 
 单模块构建 `bash scripts/build-one.sh <inf> <X64|AARCH64> [toolchain] [dsc]`，
 **X64 = `CLANGDWARF`、AARCH64 = `GCC`**，`-b RELEASE`（`scripts/build-one.sh` 里写死）。
 
-> **口径冲突先记下**（本流不改这些文件，留给各自 owner）：
+> **口径冲突先记下**（写下这条时本流不改这些文件，留给各自 owner；**2026-12-03 已按条处理，见各条注**）：
 > ① `AGENTS.md`、`GuiDemo/README.md`、`docs/lvgl-gui-design.md` §8 写的是 `bash build-one.sh` /
 > `bash ~/EasyEFI/build-one.sh`，而仓库里**只有 `scripts/build-one.sh`**（本机 `ls build-one.sh` = 不存在）；
 > **2026-12-03 处理状态**：`docs/build-recipe.md`、`docs/font-cjk-budget.md`、`docs/lvgl-gui-design.md` §8、
 > `LvglInputLib/README.md` 已统一为 `bash scripts/build-one.sh` 并在 build-recipe 里写明"裸写会命中
 > 构建机 `$HOME/EasyEFI/build-one.sh` 那份没有 DSC 预检的老脚本"；仍未改的只有 `AGENTS.md`（gitignore，
-> 不入库）与 `GuiDemo/README.md`（未入库，随该块一起修）。
+> 不入库）；`GuiDemo/README.md` 已随下面的 ② 一并改成 `bash scripts/build-one.sh`。
 > ② `GuiDemo/README.md:37` 的产物路径 `Build/EasyEfiPkg_<Arch>_*_DEBUG_GCC5/<Arch>/…/GuiDemo/GuiDemo/OUTPUT/`
 > 与实际布局不符——`build-one.sh` 是 `-b RELEASE`，`scripts/integrate.sh:21` 用的路径是
 > `Build/EasyEfiPkg/RELEASE_<TC>/<Arch>/EasyEfiPkg/<目录>/<模块>/OUTPUT/<模块>.efi`，且**只有一层**模块目录；
+> **2026-12-03 已证实并修好**：本机 `Build/` 树里有
+> `Build/EasyEfiPkg/RELEASE_GCC/AARCH64/EasyEfiPkg/Application/Editor/Editor/OUTPUT/Editor.efi`
+> （同目录还有 `Editor.efi/.lib/.map/AutoGen.obj`），布局与上面那条完全一致；
+> `GuiDemo/README.md` 的产物行已按此改写。
 > ③ `docs/build-recipe.md` 整篇仍是「Docker 容器 easyefi-build + macOS HVF + `scripts/build-module.sh`」的旧口径，
 > 与 AGENTS.md 的 Fedora 原生口径冲突（该文件里的 `S00 出口标准` 打勾项属旧环境历史，不是 S22 结论）。
 > ④ `tests/expect/gui-*.txt` 由 `scripts/qemu-gui-smoke.sh` 消费（打在合并 evidence 上）；

@@ -1,0 +1,115 @@
+## GuiMini - S22 LVGL port-layer foundation probe (GOP / tick+timer / mem / event pump)
+##
+## English comments in this file are house style (matches LvglLib / LvglInputLib /
+## GuiDemo.inf), not a hard rule: the "BaseTools needs ASCII" claim is corrected in the
+## "meta file encoding" section of docs/pins/S22-lvgl.md. The one real constraint is that
+## .inf/.dsc files must not carry a UTF-8 BOM (verified: first bytes here are 23 23 20).
+##
+## Dependency policy (see README.md "wiring checklist"):
+##   only the S22 foundations (LvglLib + LvglPortLib + LvglInputLib) and libraries
+##   already mapped by EasyEfiPkg.dsc. GuiCoreLib, LvglFontCjkLib and anything from
+##   GuiDemo are deliberately absent: Mini must be able to pronounce "the four base
+##   layers work" with no upper-layer excuse, and it must build even when they do not.
+[Defines]
+  INF_VERSION    = 0x0001001b
+  BASE_NAME      = GuiMini
+  FILE_GUID      = 6C1A9E37-4B2D-4F85-A1E6-0D7B3C5892F4
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = UefiMain
+
+[Sources]
+  GuiMini.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EasyEfiPkg/EasyEfiPkg.dec
+
+# MdeModulePkg.dec is intentionally NOT listed: Mini consumes no MdeModulePkg library
+# class, protocol, GUID or PCD. GOP is located by LvglPortLib, not by this module, so
+# the app itself only needs MdePkg (Uefi.h + BaseLib/PrintLib/UefiLib) plus EasyEfiPkg
+# (Contract/*.h + the Lvgl* library classes).
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  PcdLib
+  EfiCompatLib
+  LogLib
+  LvglLib
+  LvglPortLib
+  LvglInputLib
+
+# Why each one is here (all 12 are mapped in the platform DSC; README has the grep):
+#   UefiApplicationEntryPoint  entry glue for UefiMain              (DSC line 23)
+#   UefiLib                    Print() for the verdict lines        (DSC line 20)
+#   UefiBootServicesTableLib   gBS: HandleProtocol, SetWatchdogTimer (DSC line 21)
+#   BaseLib                    AsciiStrLen, StrLen                  (DSC line 16)
+#   BaseMemoryLib              ZeroMem, CopyMem, CompareMem         (DSC line 17)
+#   PrintLib                   AsciiSPrint (label text assembly)    (DSC line 18)
+#   PcdLib                     PcdGet32 macro path, see [Pcd] note   (DSC line 27)
+#   EfiCompatLib               house parity with the other apps; U16() is a macro,
+#                              so no symbol is actually pulled      (DSC line 29)
+#   LogLib                     Contract/LogOps.h: LogInit/LogWrite/LogShutdown
+#                              (Library/LogLib/module.dsc.inc, !included at DSC line 49)
+#   LvglLib                    third_party/lvgl v9.2.2; lv_conf.h lives in this module
+#                              (Library/LvglLib/module.dsc.inc, DSC line 64). That same
+#                              fragment maps CompilerIntrinsicsLib by name, which is the
+#                              instance LvglLib needs for memcpy/memset on AARCH64.
+#   LvglPortLib                MUST accompany LvglLib: lv_mem_*_core / lv_tick / the
+#                              display+flush glue live here, not in LvglLib. Linking
+#                              LvglLib alone is an undefined-symbol error. (DSC line 65)
+#   LvglInputLib               keypad/pointer indev + the kbd group Mini joins. (DSC 66)
+#
+# MemoryAllocationLib and DevicePathLib are deliberately absent: Mini allocates nothing
+# outside lv_malloc (its only state is a STATIC struct), and it calls LogInit (NULL, 0)
+# -- the contract's full-scan path -- so it never builds or measures a device path.
+# DebugLib is absent too: Mini prints with Print() and writes P3 log lines with LOG(),
+# it never calls DEBUG().
+
+[Protocols]
+  gEfiShellParametersProtocolGuid  ## CONSUMES
+  gEfiLoadedImageProtocolGuid      ## CONSUMES
+
+# Both are probed with gBS->HandleProtocol and treated as optional: Shell launch gives
+# Argv via ShellParameters, ExecEfi/direct launch gives a LoadOptions string. Neither
+# may become a Depex, or Mini would refuse to load under a bare boot manager.
+
+# PcdDebugPrintErrorLevel is declared in MdePkg.dec under
+# [PcdsFixedAtBuild,PcdsPatchableInModule] (line 2408; that section opens at 2326), so
+# PcdGet32() resolves through the AutoGen _PCD_VALUE_ macro path and works even though
+# this platform maps PcdLib to BasePcdLibNull (DSC line 27). Local proof that the macro
+# is generated for a UEFI_APPLICATION of this package:
+#   Build/EasyEfiPkg/RELEASE_GCC/AARCH64/EasyEfiPkg/Application/Launcher/Launcher/DEBUG/
+#   AutoGen.c:126  #define _PCD_VALUE_PcdDebugPrintErrorLevel  0x80000000U
+# Mini only reports the level, so a human can tell "DEBUG() output is masked by the
+# platform" apart from "the port layer logged nothing at all".
+[Pcd]
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel  ## CONSUMES
+
+# Depex TRUE on purpose (same reasoning recorded in GuiDemo/GuiDemo.inf): the whole
+# point of this app is to degrade cleanly on firmware without a usable GOP. A
+# gEfiGraphicsOutputProtocolGuid depex would stop the loader before UefiMain runs and
+# replace the intended "GUIMINI SKIP ... reason=port_init" line with a shell error.
+# NOTE: this means Mini must never assume LvglPortInit() succeeded -- it does not.
+[Depex]
+  TRUE
+
+[BuildOptions]
+  # -DUEFI_BUILD is mandatory: Contract/EfiCompat.h switches on it; without it the host
+  # compatibility branch is selected and collides with <Uefi.h>.
+  # It also covers the X64 CLANGDWARF build: BaseTools/Conf/tools_def.template:1135
+  # declares "*_CLANGDWARF_*_*_FAMILY = GCC", so a GCC: line applies to CLANGDWARF too.
+  # (LvglPortLib additionally names CLANGDWARF explicitly; Launcher/FileManager/Editor/
+  # GuiDemo name only GCC:. We follow the apps.)
+  GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD
+
+  # Self-test budget knobs live as compile-time constants in GuiMini.c because
+  # EasyEfiPkg.dec is leader-owned and Mini must not force a contract change to tune
+  # them. To override, extend the line above, e.g.:
+  #   GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD -DMINI_ST_FRAMES_DEFAULT=60 -DMINI_ST_MS_DEFAULT=8000
+  # Command line also works at runtime: GuiMini.efi --selftest --frames=60 --ms=8000
