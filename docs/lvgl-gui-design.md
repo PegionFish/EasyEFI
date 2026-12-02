@@ -383,21 +383,21 @@ cd ~/EasyEFI && git pull
 python3 scripts/gen-lvgl-sources.py --check
 
 # 1) M0：LVGL 本体先过（静态优先）
-bash build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf AARCH64 GCC
-bash build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf X64 CLANGDWARF
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf X64 CLANGDWARF
 
 # 2) 移植层 / 输入层 / 字体层（依赖 LvglLib 的 lv_mem_* 符号在此提供）
-bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64 GCC
-bash build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf AARCH64 GCC
 # 无烘焙产物时也必须过：__has_include 探测不到 generated/ 时 ① 层整层编译为空
-bash build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64 GCC
 
 # 3) 纯逻辑层宿主单测（ASan/UBSan；先 rm tests/run-tests*）
 ( cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test )
 
 # 4) Demo 应用（已落地；默认不链 LvglFontCjkLib，见 GuiDemo/README.md 的两行开关）
-bash build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf AARCH64 GCC
-bash build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf X64 CLANGDWARF
+bash scripts/build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf X64 CLANGDWARF
 
 # 5) M1/M2 冒烟：GUI 启动 + 鼠标注入 + 截屏像素断言（AA64 走 KVM，秒级）
 bash scripts/killtest.sh

@@ -326,6 +326,10 @@ python3 scripts/qemu-mouse.py --qmp $W/qk.sock --script $W/k01.actions --outdir 
 > **口径冲突先记下**（本流不改这些文件，留给各自 owner）：
 > ① `AGENTS.md`、`GuiDemo/README.md`、`docs/lvgl-gui-design.md` §8 写的是 `bash build-one.sh` /
 > `bash ~/EasyEFI/build-one.sh`，而仓库里**只有 `scripts/build-one.sh`**（本机 `ls build-one.sh` = 不存在）；
+> **2026-12-03 处理状态**：`docs/build-recipe.md`、`docs/font-cjk-budget.md`、`docs/lvgl-gui-design.md` §8、
+> `LvglInputLib/README.md` 已统一为 `bash scripts/build-one.sh` 并在 build-recipe 里写明"裸写会命中
+> 构建机 `$HOME/EasyEFI/build-one.sh` 那份没有 DSC 预检的老脚本"；仍未改的只有 `AGENTS.md`（gitignore，
+> 不入库）与 `GuiDemo/README.md`（未入库，随该块一起修）。
 > ② `GuiDemo/README.md:37` 的产物路径 `Build/EasyEfiPkg_<Arch>_*_DEBUG_GCC5/<Arch>/…/GuiDemo/GuiDemo/OUTPUT/`
 > 与实际布局不符——`build-one.sh` 是 `-b RELEASE`，`scripts/integrate.sh:21` 用的路径是
 > `Build/EasyEfiPkg/RELEASE_<TC>/<Arch>/EasyEfiPkg/<目录>/<模块>/OUTPUT/<模块>.efi`，且**只有一层**模块目录；

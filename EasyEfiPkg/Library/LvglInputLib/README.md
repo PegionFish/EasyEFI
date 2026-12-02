@@ -44,9 +44,9 @@ LvglInputDeinit ();  LvglPortDeinit ();
 ## 构建验证（无本机工具链 → 服务器执行）
 
 ```bash
-# 仓库根的 build-one.sh（不是 $HOME 下那份老脚本，见 docs/build-recipe.md）
-bash build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf AARCH64   # 工具链默认 GCC
-bash build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf X64       # 工具链默认 CLANGDWARF
+# 脚本在 scripts/ 下（仓库根没有 build-one.sh；裸写会命中构建机 $HOME 那份没有预检的老脚本）
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf AARCH64   # 工具链默认 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf X64       # 工具链默认 CLANGDWARF
 ```
 
 主 DSC 接线（leader 执行）：`!include EasyEfiPkg/Library/LvglInputLib/module.dsc.inc`。

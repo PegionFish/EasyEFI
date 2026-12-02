@@ -617,7 +617,7 @@ STATIC CONST CJK_FONT_SOURCE  mOrderTtfFirst[CJK_FONT_TIERS] = {
 
 /**
   按当前偏好顺序解析一个字号（WantPx 须已夹好）。
-  @retval EFI_SUCCESS    *Out/*UsedPx/*Src 有效
+  @retval EFI_SUCCESS    *Out、*UsedPx、*Src 有效
   @retval EFI_NOT_FOUND  四层全空（仅 lv_conf.h 把字体开关全关时可能）
 **/
 STATIC
@@ -764,12 +764,91 @@ CjkFontAcquire (
  * ② 层：外置字体读入与扫盘
  * ==========================================================================*/
 
+/* Info 不报尺寸时的测长/扩容步长。256 KiB：一次 SFS 读在本项目实测是亚毫秒级，
+   步长再小就变成"读几百次小块"的 IO 放大；再大则在 4 MiB 的小字体上浪费池。 */
+#define CJK_FONT_IO_STEP  (256u * 1024u)
+
+/**
+  Fs->Info 不给尺寸（Size 恒 0，个别后端的行为）时的**测长通道**。
+  为什么不能直接用"边读边 realloc"：那会让峰值内存 = 2× 文件大小，而且
+  32 MiB 预算下要做约 2 GiB 的 CopyMem（128 次 realloc）——在 UEFI 上是分钟级
+  卡顿，比读盘本身慢两个数量级。这里用固定 256 KiB 暂存走一遍只计数，
+  代价是多读一遍文件（ESP FAT32 上 16 MiB ≈ 亚秒级），换到的是
+  **峰值 = 实际尺寸 + 256 KiB**，与 Info 正常时报到的一模一样。
+  @retval EFI_SUCCESS            *OutBytes = 文件字节数（<= MaxBytes）
+  @retval EFI_SECURITY_VIOLATION 实际字节数超过 MaxBytes（上限防呆仍然生效）
+  @retval 其他                   打开/读失败，原样返回
+**/
+STATIC
+EFI_STATUS
+CjkMeasureFile (
+  IN  FS_OPS       *Fs,
+  IN  CONST CHAR16 *Path,
+  IN  UINTN        MaxBytes,
+  OUT UINTN        *OutBytes
+  )
+{
+  EFI_STATUS  st;
+  FS_HANDLE   *h     = NULL;
+  UINT8       *probe = NULL;
+  UINTN       total  = 0;
+
+  *OutBytes = 0;
+
+  probe = AllocatePool (CJK_FONT_IO_STEP);
+  if (probe == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  st = Fs->Open (Fs, Path, FS_MODE_READ, &h);
+  if (EFI_ERROR (st)) {
+    if (h != NULL) {
+      Fs->Close (Fs, h);
+    }
+    FreePool (probe);
+    return st;
+  }
+  if (h == NULL) {
+    FreePool (probe);
+    return EFI_DEVICE_ERROR;
+  }
+
+  for (;;) {
+    UINTN  want = CJK_FONT_IO_STEP;
+
+    st = Fs->Read (Fs, h, probe, &want);
+    if (EFI_ERROR (st)) {
+      Fs->Close (Fs, h);
+      FreePool (probe);
+      return st;
+    }
+    if (want == 0) {
+      break;                             /* EOF（FsOps 约定：出参 0 = 读到尾） */
+    }
+    total += want;
+    if (total > MaxBytes) {              /* 边量边防呆：超大文件不陪它跑完 */
+      Fs->Close (Fs, h);
+      FreePool (probe);
+      return EFI_SECURITY_VIOLATION;
+    }
+  }
+
+  Fs->Close (Fs, h);
+  FreePool (probe);
+  *OutBytes = total;
+  return EFI_SUCCESS;
+}
+
 /**
   整份读一个文件到池内存（调用方 FreePool）。
   先 Fs->Info 拿尺寸：省掉边读边 realloc，也顺带完成存在性探测与上限防呆。
-  Info 报 0（某些后端不填尺寸）时退化为 256 KiB 步长扩容读。
-  @retval EFI_SUCCESS            *OutData/*OutLen 有效
+  Info 报 0（某些后端不填尺寸）时走 CjkMeasureFile 先量长度，**不**用 realloc 猜。
+  >2 GiB：FS_ENTRY.Size 是 UINT64，与 UINTN 的 MaxBytes 比较按 64 位做，
+  超过上限即在 Info 阶段返回 EFI_SECURITY_VIOLATION，绝不做 (UINTN) 截断后再比。
+  目录：Info 报 IsDir → EFI_UNSUPPORTED（"Fonts.ttf" 是个目录这种现场情形）。
+  @retval EFI_SUCCESS            *OutData、*OutLen 有效
   @retval EFI_NOT_FOUND          路径不存在
+  @retval EFI_UNSUPPORTED        是目录，或实测/实读不足 16 B（连 sfnt 头都放不下）
   @retval EFI_SECURITY_VIOLATION 存在但超过 MaxBytes（与"读不到"区分开，便于文案）
   @retval 其他                   打开/读失败
 **/
@@ -811,13 +890,31 @@ CjkReadWholeFile (
   if (info.Size > MaxBytes) {
     return EFI_SECURITY_VIOLATION;
   }
+  if (info.Size == 0) {                  /* 尺寸未知：量一遍，别拿 realloc 猜 */
+    UINTN  measured = 0;
 
-  st = Fs->Open (Fs, Path, FS_MODE_READ, &h);
-  if (EFI_ERROR (st) || (h == NULL)) {
-    return EFI_ERROR (st) ? st : EFI_DEVICE_ERROR;
+    st = CjkMeasureFile (Fs, Path, MaxBytes, &measured);
+    if (EFI_ERROR (st)) {
+      return st;                         /* 含 EFI_SECURITY_VIOLATION：上限防呆一致 */
+    }
+    if (measured < 16) {
+      return EFI_UNSUPPORTED;            /* 空文件/只卷标桩：不是字体，直接不试 */
+    }
+    info.Size = (UINT64)measured;
   }
 
-  cap = (info.Size > 0) ? (UINTN)info.Size : (256u * 1024u);
+  st = Fs->Open (Fs, Path, FS_MODE_READ, &h);
+  if (EFI_ERROR (st)) {
+    if (h != NULL) {                     /* 后端"失败但给了句柄"时不泄漏 */
+      Fs->Close (Fs, h);
+    }
+    return st;
+  }
+  if (h == NULL) {
+    return EFI_DEVICE_ERROR;
+  }
+
+  cap = (UINTN)info.Size;
   if (cap > MaxBytes) {
     cap = MaxBytes;
   }
@@ -831,7 +928,10 @@ CjkReadWholeFile (
     UINTN  want = cap - got;
 
     if (want == 0) {
-      UINTN   ncap = cap + (256u * 1024u);
+      /* 只有在"Info 报的尺寸比实际小"（文件正被写/后端不准）时才会走到这里：
+         正常路径上面已经把尺寸钉准了，所以这不是主通道，**不要**把它当默认策略
+         ——靠它读大文件会退化成 2× 峰值 + 平方级拷贝（见 CjkMeasureFile 注释）。 */
+      UINTN   ncap = cap + CJK_FONT_IO_STEP;
       UINT8   *nb;
 
       if (ncap > MaxBytes) {
@@ -952,13 +1052,78 @@ CjkAdoptTtf (
 {
   mFont.TtfData  = Data;
   mFont.TtfBytes = Len;
-  UnicodeSPrint (mFont.Location, sizeof (mFont.Location), L"%s:%s", VolTag, Path);
+  UnicodeSPrint (mFont.Location, sizeof (mFont.Location), U16("%s:%s"), VolTag, Path);
   CjkFillDisplayName (CjkBaseName (Path));
 }
 
 /**
+  大小写不敏感的 CHAR16 名字比较（只折叠 ASCII A-Z，与 CjkExtIs 同一口径，
+  不引 Locale/unicode 折叠表）。存在的理由只有一个：FAT32 固件经常把目录项
+  返回成大写（SIMHEI.TTF），而 CJK_FONT_FILE_PREFERRED 是小写常量——拿
+  EfiStrCmp 精确比会让"约定名已经读过、目录扫描别再重读一遍"这块挡板静默
+  失效。失效不影响正确性（后面照样会判它坏文件），但白吃一次整份读，
+  在 16 MiB 字体上是几十到几百毫秒的可见卡顿，正是本模块最想省掉的开销。
+**/
+STATIC
+BOOLEAN
+CjkNameSameIgnoringCase (
+  IN CONST CHAR16  *A,
+  IN CONST CHAR16  *B
+  )
+{
+  UINTN   i;
+  CHAR16  Ca;
+  CHAR16  Cb;
+
+  if ((A == NULL) || (B == NULL)) {
+    return FALSE;
+  }
+
+  for (i = 0; ; i++) {
+    Ca = A[i];
+    Cb = B[i];
+
+    if ((Ca >= L'A') && (Ca <= L'Z')) {
+      Ca = (CHAR16)(Ca - L'A' + L'a');
+    }
+
+    if ((Cb >= L'A') && (Cb <= L'Z')) {
+      Cb = (CHAR16)(Cb - L'A' + L'a');
+    }
+
+    if (Ca != Cb) {
+      return FALSE;
+    }
+
+    if (Ca == 0) {
+      return TRUE;
+    }
+  }
+}
+
+/**
+  把"看到但没用上的文件"写进 Status.Location（可诊断性的最低要求：没有这条，
+  用户只能看到"没有中文"，无法知道是自己没放文件、放错格式、还是放到别卷）。
+  只记第一次命中 —— 扫描序（卷 × 目录 × 名序）固定，所以报告可复现；
+  真正 adopt 成功的文件由 CjkAdoptTtf 覆盖，超标分支由调用点直接覆盖。
+  DisplayName 刻意不动：它表示"当前生效字体的展示名"，不是"某个看过的文件"。
+**/
+STATIC
+VOID
+CjkNoteRejected (
+  IN CONST CHAR16  *VolTag,
+  IN CONST CHAR16  *Path
+  )
+{
+  if (mFont.Location[0] != 0) {
+    return;
+  }
+  UnicodeSPrint (mFont.Location, sizeof (mFont.Location), U16("%s:%s"), VolTag, Path);
+}
+
+/**
   在单个卷上按 目录 ×（约定名 → 目录扫描）顺序找一个可用字体并读入。
-  @param VolTag  诊断标签（L"ESP" / L"P3"），也是 Status.Location 的前缀
+  @param VolTag  诊断标签（U16("ESP") / U16("P3")），也是 Status.Location 的前缀
   @retval EFI_SUCCESS            已载入（mFont.Ttf* 有效）
   @retval EFI_SECURITY_VIOLATION 找到但超过 MaxTtfBytes（Location 已指向它）
   @retval EFI_NOT_FOUND          该卷没有候选
@@ -983,26 +1148,29 @@ CjkScanVolume (
     CHAR16  Path[CJK_FONT_PATH_CHARS_MAX];
     UINT8   *Data = NULL;
     UINTN   Len = 0;
+    BOOLEAN PreferredBad = FALSE;
 
     if ((StrLen (Dirs[d]) + StrLen (CJK_FONT_FILE_PREFERRED) + 2) >= CJK_FONT_PATH_CHARS_MAX) {
       continue;                          /* 拼不进缓冲：跳过而不是让 SPrint 截出怪路径 */
     }
 
     /* 1) 约定名优先：用户只需记住一个文件名，且结果与目录内容无关（确定性） */
-    UnicodeSPrint (Path, sizeof (Path), L"%s\\%s", Dirs[d], CJK_FONT_FILE_PREFERRED);
+    UnicodeSPrint (Path, sizeof (Path), U16("%s\\%s"), Dirs[d], CJK_FONT_FILE_PREFERRED);
     st = CjkReadWholeFile (Fs, Path, mFont.MaxTtfBytes, &Data, &Len);
     if (st == EFI_SECURITY_VIOLATION) {
       /* 文件在但超标 —— 这是"用户放错了字体"的明确事实，记下来并**停止本卷扫描**：
          继续找只会反复吃掉 IO 并且把 simsun.ttc 换成另一个同样超标的文件 */
       mFont.LastError = st;
-      UnicodeSPrint (mFont.Location, sizeof (mFont.Location), L"%s:%s", VolTag, Path);
+      UnicodeSPrint (mFont.Location, sizeof (mFont.Location), U16("%s:%s"), VolTag, Path);
       CjkFillDisplayName (CjkBaseName (Path));
       return st;
     }
     if (!EFI_ERROR (st)) {
       if (!CjkLooksLikeFont (Data, Len) || !CjkProbeTtf (Data, Len)) {
         mFont.LastError = EFI_UNSUPPORTED;
+        CjkNoteRejected (VolTag, Path);
         FreePool (Data);
+        PreferredBad = TRUE;               /* 别再在目录扫描里重读同一个坏文件 */
       } else {
         CjkAdoptTtf (Data, Len, VolTag, Path);
         return EFI_SUCCESS;
@@ -1027,14 +1195,17 @@ CjkScanVolume (
         if (!CjkExtIs (Entries[i].Name, "ttf") && !CjkExtIs (Entries[i].Name, "otf")) {
           continue;
         }
+        if (PreferredBad && CjkNameSameIgnoringCase (Entries[i].Name, CJK_FONT_FILE_PREFERRED)) {
+          continue;                      /* 上面已整份读过一次并判为坏文件，别再吃一遍 IO */
+        }
         if ((StrLen (Dirs[d]) + StrLen (Entries[i].Name) + 2) >= CJK_FONT_PATH_CHARS_MAX) {
           continue;                      /* 名字太长拼不进 Location：跳过，不 ASSERT */
         }
-        UnicodeSPrint (Path, sizeof (Path), L"%s\\%s", Dirs[d], Entries[i].Name);
+        UnicodeSPrint (Path, sizeof (Path), U16("%s\\%s"), Dirs[d], Entries[i].Name);
         st = CjkReadWholeFile (Fs, Path, mFont.MaxTtfBytes, &Data, &Len);
         if (st == EFI_SECURITY_VIOLATION) {
           mFont.LastError = st;
-          UnicodeSPrint (mFont.Location, sizeof (mFont.Location), L"%s:%s", VolTag, Path);
+          UnicodeSPrint (mFont.Location, sizeof (mFont.Location), U16("%s:%s"), VolTag, Path);
           CjkFillDisplayName (CjkBaseName (Path));
           MemFree (Entries);
           return st;
@@ -1044,6 +1215,7 @@ CjkScanVolume (
         }
         if (!CjkLooksLikeFont (Data, Len) || !CjkProbeTtf (Data, Len)) {
           mFont.LastError = EFI_UNSUPPORTED;
+          CjkNoteRejected (VolTag, Path);
           FreePool (Data);
           continue;
         }
@@ -1084,10 +1256,10 @@ CjkScanAllVolumes (
 
   /* ESP 先：FAT32 只依赖固件自带的 SimpleFileSystem，ntfs-3g 不在位时也能命中 */
   if ((mFont.TtfData == NULL) && (mFont.FsFallback != NULL)) {
-    (VOID)CjkScanVolume (mFont.FsFallback, L"ESP", EspDirs);
+    (VOID)CjkScanVolume (mFont.FsFallback, U16("ESP"), EspDirs);
   }
   if ((mFont.TtfData == NULL) && (mFont.FsPrimary != NULL)) {
-    (VOID)CjkScanVolume (mFont.FsPrimary, L"P3", P3Dirs);
+    (VOID)CjkScanVolume (mFont.FsPrimary, U16("P3"), P3Dirs);
   }
 }
 
@@ -1549,35 +1721,111 @@ CjkFontSourceName (
     ① 烘焙 / ② 外置 TTF → NULL（中文正常，无需打扰）
     ③ simsun          → 中文（这些常用字 simsun 覆盖得到）
     ④ ASCII / 未就绪   → 纯 ASCII 英文（用当前字体一定显示得出来）
+
+  ③/④ 内部再按"为什么会降到这一层"分流（都是静态串，契约要求"静态常量"）。
+  分支顺序 = 判据的排他性从高到低，前面的分支命中后不再看后面的：
+    1) mFont.TtfBytes != 0        镜像已读进内存，但 lv_tiny_ttf_create_data* 建不出
+                                  对象 → LVGL 堆不足 / 字号过大
+    2) LastError==SECURITY_VIOLATION 找到了但超过 MaxTtfBytes（不写这一条，症状与 5)
+       完全相同，是现场最难归因的一类）
+    3) 编译期 LV_USE_TINY_TTF==0  文件找到了也注定用不上，别把它说成"文件坏了"
+    4) LastError==EFI_UNSUPPORTED 且 Location 非空 → 签名/试建没过（改名 .ttc、
+       woff2、被截断）；Location 为空时不进这一支，避免把"没开 TTF"误报成"文件坏"
+    5) 兜底：该卷压根没有候选文件
+  判据全部来自 mFont 已有字段（Ready/ActiveSource/TtfBytes/LastError/Location），
+  不额外分配、不打日志（横幅可能在绘制路径上被反复问）。
 **/
 CONST CHAR8 * EFIAPI
 CjkFontGetNotice (
   VOID
   )
 {
+  BOOLEAN  CjkRenderable;                /* 当前字体画得出中文吗（③ 能，④ 不能） */
+
   if (!mFont.Ready) {
     return "Font engine not ready. Fix: call LvglPortInit() before CjkFontInit(), "
            "and check lv_conf.h font switches (LV_FONT_SIMSUN_16_CJK, "
            "LV_FONT_MONTSERRAT_14/16, LV_USE_TINY_TTF).";
   }
 
-  switch (mFont.ActiveSource) {
-    case CjkFontSourceBaked:
-    case CjkFontSourceTtf:
-      return NULL;
-
-    case CjkFontSourceLvglSimsun:
-      return "中文当前由 LVGL 自带 simsun 渲染，只覆盖约 1118 个常用汉字，"
-             "生僻字与特殊符号会显示为方框。修复：把一个可再分发（OFL 等）的中文字体"
-             "复制为 ESP 或资料区的 EFI Fonts 目录下的 easyefi-cjk.ttf"
-             "（放 ESP 更稳：FAT32 不依赖 NTFS 驱动），然后重载字体。";
-
-    case CjkFontSourceAscii:
-    default:
-      return "CJK glyphs unavailable: Chinese is shown as boxes. "
-             "Fix: copy a redistributable (OFL) Chinese font to "
-             "\\EFI\\Fonts\\easyefi-cjk.ttf on the ESP (FAT32, no NTFS driver needed), "
-             "then reload fonts (CjkFontReload). "
-             "Alternative: bake fonts into the image with tools/font/gen-cjk-font.sh.";
+  if (mFont.ActiveSource == CjkFontSourceBaked) {
+    return NULL;                          /* ① 烘焙：中文正常，不打扰 */
   }
+  if (mFont.ActiveSource == CjkFontSourceTtf) {
+    return NULL;                          /* ② 外置 TTF：同上 */
+  }
+
+  /* 现在只剩 ③ simsun / ④ ASCII。CjkRenderable = 当前字体画得出中文吗；
+     ④ 层正在用拉丁字体，中文提示本身会变成方框 = 等于没提示，故走英文分支。 */
+  CjkRenderable = (BOOLEAN)(mFont.ActiveSource == CjkFontSourceLvglSimsun);
+
+  if (mFont.TtfBytes != 0) {
+    /* ② 层的镜像确实在内存里，只是 lv_tiny_ttf_create_data* 没建出对象：
+       症状与"没放字体"一模一样，不分开写就永远归因错 */
+    return CjkRenderable
+      ? "中文字体已读入内存，但创建字号对象失败（LVGL 堆不足或字号过大），"
+        "当前退回 LVGL 自带 simsun（约 1118 汉字）。处理：调小正文/标题字号，"
+        "或下调 lv_conf.h 的 LV_TINY_TTF_CACHE_GLYPH_CNT；诊断页看 Status.LastError。"
+      : "CJK font was loaded but its font object could not be created (LVGL heap "
+        "exhausted or the requested size too large). Falling back to LVGL's built-in "
+        "simsun (about 1118 glyphs). Fix: use a smaller body/title pixel size, or "
+        "lower LV_TINY_TTF_CACHE_GLYPH_CNT in lv_conf.h. See Status.LastError.";
+  }
+
+  if (mFont.LastError == EFI_SECURITY_VIOLATION) {
+    return CjkRenderable
+      ? "找到中文字体文件，但它超过大小上限（默认 32 MiB，可由 "
+        "CJK_FONT_CONFIG.MaxTtfBytes 调整），已拒绝载入并退回 LVGL 自带 simsun。"
+        "处理：换用单字重的 Noto Sans SC / Source Han Sans（约 16 MiB），"
+        "不要拷 Windows 的字体集合（.ttc，如 mingliub.ttc 35 MiB）。"
+        "被拒绝的完整路径见诊断页 Status.Location。"
+      : "A CJK font file was found but exceeds the size limit (default 32 MiB, "
+        "tunable via CJK_FONT_CONFIG.MaxTtfBytes), so it was not loaded. "
+        "Fix: use a single-weight Noto Sans SC / Source Han Sans (about 16 MiB) "
+        "instead of a Windows font collection (.ttc, e.g. mingliub.ttc, 35 MiB). "
+        "The rejected path is shown as Status.Location.";
+  }
+
+#if !LV_USE_TINY_TTF
+  if (mFont.Location[0] != 0) {
+    /* 编译期就把 TTF 关了（lv_conf 改动 / 精简配置）：此时任何外置字体都注定用不上，
+       却会一路落到"解析失败"那支被说成"你的文件坏了"—— 会让人重拷一整天的假归因。 */
+    return CjkRenderable
+      ? "已找到中文字体文件，但本镜像的 lv_conf.h 把 LV_USE_TINY_TTF 设为 0，"
+        "外置 TTF/OTF 不会被解析，当前退回 LVGL 自带 simsun（约 1118 汉字）。"
+        "处理：把 LV_USE_TINY_TTF 改回 1 重新编译，或用 tools/font/gen-cjk-font.sh "
+        "把字形烘焙进镜像。"
+      : "A CJK font file was found, but LV_USE_TINY_TTF is 0 in this build, so "
+        "external TTF/OTF files are never parsed. Falling back to LVGL's built-in "
+        "simsun (about 1118 glyphs). Fix: set LV_USE_TINY_TTF back to 1 and rebuild, "
+        "or bake glyphs into the image with tools/font/gen-cjk-font.sh.";
+  }
+#endif
+
+  if ((mFont.LastError == EFI_UNSUPPORTED) && (mFont.Location[0] != 0)) {
+    /* 文件在、读得动，但签名/试建没过 —— 典型是把 .ttc 改名成 .ttf、拷了
+       woff2/位图字体、或传输中被截断。跟"没放文件"那条的区别必须写出来：用户
+       "明明放了文件"，却被告知没找到，只会去怀疑路径，然后反复重拷同一个坏文件。 */
+    return CjkRenderable
+      ? "找到中文字体文件，但它无法解析为 TrueType/OpenType（可能是改名后的 .ttc "
+        "字体集合、woff/woff2、或传输中被截断的文件），已退回 LVGL 自带 simsun"
+        "（约 1118 汉字）。处理：改用原始单字重 .ttf/.otf，被拒绝的路径见 "
+        "Status.Location，替换后重载字体。"
+      : "A CJK font file was found but could not be parsed as TrueType/OpenType "
+        "(a renamed .ttc collection, a woff/woff2 file, or a truncated copy). "
+        "Falling back to LVGL's built-in simsun (about 1118 glyphs). "
+        "Fix: use a plain single-weight .ttf/.otf file; the rejected path is shown "
+        "as Status.Location, then reload fonts.";
+  }
+
+  return CjkRenderable
+    ? "中文当前由 LVGL 自带 simsun 渲染，只覆盖约 1118 个常用汉字，"
+      "生僻字与特殊符号会显示为方框。修复：把一个可再分发（OFL 等）的中文字体"
+      "复制为 ESP 或资料区的 EFI Fonts 目录下的 easyefi-cjk.ttf"
+      "（放 ESP 更稳：FAT32 不依赖 NTFS 驱动），然后重载字体。"
+    : "CJK glyphs unavailable: Chinese is shown as boxes. "
+      "Fix: copy a redistributable (OFL) Chinese font to "
+      "\\EFI\\Fonts\\easyefi-cjk.ttf on the ESP (FAT32, no NTFS driver needed), "
+      "then reload fonts (CjkFontReload). "
+      "Alternative: bake fonts into the image with tools/font/gen-cjk-font.sh.";
 }

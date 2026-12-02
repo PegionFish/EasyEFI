@@ -107,7 +107,7 @@ UI 文案走的机制；两者产物同格式，可叠加 `--charset` 多次传�
 - 分区容量：ESP 64 MiB（AGENTS.md 2026-12-01 裁定），实际内容 ~1.4 MiB → 放 10 MiB 字体毫无压力。
 - **真正的压力是运行时内存，不是 ROM**：DIRECT 全屏后备缓冲 1080p = 7.9 MiB、4K = **31.6 MiB**（算术）；
   `LV_TINY_TTF_CACHE_GLYPH_CNT = 256` 槽在 24px 下上限约 88 KiB（估算）。UEFI 堆在 DXE 阶段通常几百 MiB，
-  所以 4K 一屏缓冲 + TTF 载入 10 MiB 字体是可行的，但 `MaxTtfBytes` 默认 16 MiB 上限必须留着（防呆：
+  所以 4K 一屏缓冲 + TTF 载入 10 MiB 字体是可行的，但 `MaxTtfBytes` 默认 32 MiB 上限必须留着（防呆：
   有人会把 40 MiB 全家桶字体拷进 `\EFI\Fonts`）。
 
 **外置字体文件实测（② 层，2026-12-02，单位字节）** —— 这批数字直接决定了 `MaxTtfBytes` 默认值：
@@ -122,7 +122,7 @@ UI 文案走的机制；两者产物同格式，可叠加 `--charset` 多次传�
 | `simhei.ttf` | 9,745,792 | 9.29 | 通过 | 单字重黑体 |
 | `mingliub.ttc` | 37,112,128 | 35.40 | **拒绝** | 防呆目的仍成立 |
 
-因此 `CJK_FONT_TTF_BYTES_DEFAULT` 从 16 MiB **上调到 32 MiB**（`CjkFont.c:74`，契约头同步）。
+因此 `CJK_FONT_TTF_BYTES_DEFAULT` 从 16 MiB **上调到 32 MiB**（`CjkFont.c` 顶部 `CJK_FONT_TTF_BYTES_DEFAULT`，契约头同步）。
 旧值是拍脑袋的：它挡不住任何"合法但大"的字体，反而把用户最可能拷进来的三种现实选择
 （Bold OTF、可变 TTF、微软雅黑）全部拒之门外（`Status.LastError = EFI_SECURITY_VIOLATION`）—— 那种失败在屏幕上
 只表现为"我明明放了字体为什么还是方框"，是最难归因的一类现场问题。参照系：4K 下 DIRECT
@@ -149,7 +149,7 @@ UI 文案走的机制；两者产物同格式，可叠加 `--charset` 多次传�
 裁定：**默认烘焙优先**，TTF 作为"更全/任意字号"的升级层。翻成 TTF 优先是运行时配置（不是编译期宏），
 `LvglFontCjkLib.inf` 的 BuildOptions 已说明为什么不留 `-DCJK_FONT_PREFER_BAKED` —— 避免编译期值悄悄盖掉调用方配置。
 
-一条例外写在 `CjkFont.c:95` 的 `CJK_FONT_BAKED_SLACK_PX = 4`：请求字号与最近烘焙档**相差 > 4px 且 TTF 在位**时，
+一条例外写在 `CjkFont.c` 的 `CJK_FONT_BAKED_SLACK_PX = 4`：请求字号与最近烘焙档**相差 > 4px 且 TTF 在位**时，
 让给 TTF 而不是硬塞一个差太远的位图档 —— 字号错 6px 的中文在屏幕上比"稍慢一点的光栅化"难看得多。
 
 ### 4.2 为什么 ESP 也搜（不只 P3）
@@ -245,9 +245,9 @@ bash tools/font/gen-cjk-font.sh --list-only \
 bash tools/font/gen-cjk-font.sh --check-only     # 产物与 docs/pins/S22-cjkfont.md 记录一致
 
 # 2) 单模块编译（字体库依赖 LvglLib/LvglPortLib 先过）
-bash build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf AARCH64 GCC
-bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64 GCC
-bash build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64 GCC
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64 GCC
 
 # 3) 体积核对（对比烘焙前后 .efi 尺寸，验证 §3 的 0.58 MiB 估算）
 ls -l Build/EasyEfiPkg/RELEASE_GCC/AARCH64/EasyEfiPkg/Application/GuiDemo/GuiDemo.efi
@@ -276,7 +276,7 @@ bash scripts/killtest.sh && sudo bash scripts/qemu-gui-smoke.sh --arch aa64 --wo
    给 `lv_binfont`/`lv_img` 按路径读盘用），INF 已注明刻意不列、保留备查，见该库 `README.md`。
 4. `docs/pins/S22-cjkfont.md` 将在第一次真正烘焙后由脚本生成（当前不存在，属正常）。
 5. 阈值（字号上下限 8/128/256、`MaxTtfBytes` 默认 32 MiB、结果缓存 8 项、TTF 字号槽 4、
-   烘焙容差 4px）目前是编译期宏（`CjkFont.c:66-99`），`EasyEfiPkg.dec` 归 leader 独占，
+   烘焙容差 4px）目前是编译期宏（`CjkFont.c` 顶部的 `CJK_FONT_*` 一组），`EasyEfiPkg.dec` 归 leader 独占，
    接线后提升为 PCD（AGENTS.md 编码纪律第 5 条）。
 6. **`.ttc` 不在扫描扩展名内**：stb 的 `GetFontOffsetForIndex` 其实能读集合第 0 面，
    但目录扫描按 `.ttf/.otf` 过滤（该库 README 给了理由）。若现场出现"用户拷了 msyh.ttc 却没生效"，

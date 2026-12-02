@@ -99,12 +99,15 @@ bash scripts/qemu-run.sh --arch x64 --image test.img --expect expect.txt --timeo
 bash third_party/lvgl/fetch.sh            # 服务器无外网 → --from-file <tar>，见 docs/pins/S22-lvgl.md
 
 # 1) 自下而上单模块；工具链按架构取默认（AARCH64=GCC 原生、X64=CLANGDWARF），第三参数可省
-bash build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf            AARCH64
-bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf    AARCH64
-bash build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf  AARCH64
-bash build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64  # 无烘焙产物也要过
-bash build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf        X64
-bash build-one.sh EasyEfiPkg/Application/GuiMini/GuiMini.inf        AARCH64
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglLib/LvglLib.inf            AARCH64
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf    AARCH64
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglInputLib/LvglInputLib.inf  AARCH64
+bash scripts/build-one.sh EasyEfiPkg/Library/LvglFontCjkLib/LvglFontCjkLib.inf AARCH64  # 无烘焙产物也要过
+bash scripts/build-one.sh EasyEfiPkg/Application/GuiDemo/GuiDemo.inf        X64
+bash scripts/build-one.sh EasyEfiPkg/Application/GuiMini/GuiMini.inf        AARCH64
+# 必须带 scripts/ 前缀：**仓库根没有 build-one.sh**（实测 ls 无此文件），裸写 `bash build-one.sh`
+# 要么报 No such file，要么在构建机上命中 $HOME/EasyEFI/build-one.sh —— 那是另一份更短的老脚本
+# （无 DSC [Components] 预检），正是下面"已核事实"警告过的混淆源。
 
 # 2) 纯逻辑层宿主单测（最便宜的一层，别跳过；旧 run-tests 二进制要先 rm）
 cd EasyEfiPkg/Library/GuiCoreLib && rm -f tests/run-tests* && make -f host.mk test
@@ -176,7 +179,7 @@ bash tools/check-comments.sh <文件或目录>…          # 指定范围；目�
    再单独一个 commit 接 DSC。复验命令（保留备查）：
    ```bash
    grep -n "LvglPortLib.inf" EasyEfiPkg/EasyEfiPkg.dsc EasyEfiPkg/Library/LvglPortLib/module.dsc.inc
-   bash build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64; echo rc=$?
+   bash scripts/build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64; echo rc=$?
    ```
 1b. **`LV_USE_TINY_TTF` 在 AARCH64 下必挂（未拍板，属产品行为）。** 实证：
    `stb_truetype_htcw.h:2959:17: error: '-mgeneral-regs-only' is incompatible with the use

@@ -1,5 +1,7 @@
 # LvglFontCjkLib module fragment (S22)
-# ASCII only: BaseTools parses meta files with the host locale.
+# 编码：UTF-8 **无 BOM**（本文件带中文注释，与包内其它已入库元文件一致；服务器
+# Fedora 实建通过的先例见 docs/pins/S22-lvgl.md "元文件编码" 一节）。
+# 硬约束只有"不得带 BOM"——BaseTools 读带 BOM 的 .dsc/.inf 会解析失败。
 # Lead wires this from EasyEfiPkg.dsc (that file is leader-owned):
 #   !include EasyEfiPkg/Library/LvglFontCjkLib/module.dsc.inc
 # 前提：同一模块类型下 LvglLib / LvglPortLib / EfiCompatLib / LogLib 均可解析
