@@ -7,6 +7,8 @@
 本流交付物在 Windows 侧完成，**Windows 本机没有 qemu / 可用的 python3 / C 编译器 / edk2 / make，
 未执行任何脚本、整个 S22 GUI 栈一次都没有编译过**，不存在任何绿色结论。
 历史证据（S18 截图、S21 T1–T7、S18/S19 的 TUI 按键闭环）除外，且已标注为历史。
+纯逻辑侧的宿主回归（`EasyEfiPkg/Library/GuiCoreLib/tests`）也**没跑过**（本机无 cc/make）；
+已知的 5 条红逐条定责与最小修复见 `docs/guicore-host-test-triage.md`（登记为 `docs/architecture.md` D-23）。
 
 ## 1. 判据换轨：为什么不能再 grep 串口
 
