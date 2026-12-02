@@ -503,7 +503,8 @@ python3 scripts/qemu-mouse.py --qmp $W/qk.sock --script $W/k01.actions --outdir 
   预期：X64 用 BaseLib 的 `AsmReadTsc()`；AARCH64 用 `AArch64GetSystemCount.S`
   （GCC 语法 `.S`，**只在 `[Sources.AARCH64]`** ⇒ CLANGDWARF/X64 根本不编它，无语法冲突）；
   频率用一次 `gBS->Stall(100000)` 标定。
-  判据（运行期）：tick **不冻结在 0**、动画/焦点环会推进；`LvglPortTickMs()` 在 1s 墙钟内增量约 1000ms。
+  判据（运行期）：tick **不冻结在 0**、动画/焦点环会推进；`LvglTickGetMs()`（`Contract/LvglPort.h:100`，
+  实现 `LvglPortLib/TickTimer.c:129`；**没有** `LvglPortTickMs()` 这个名字）在 1s 墙钟内增量约 1000ms。
   为什么不用 TimerLib：三个候选实例分别 `ASSERT(FALSE)` / 恒 0 / 约 4.7s 回绕（`TickTimer.c:5-14`）。
   这条需要一个「tick 读数」类 LOG 探针才能自动断言 → 已在两个 expect 文件里以注释登记（§7.6 同源）。
 - [ ] **M2-3 事件泵：1ms `EVT_TIMER` + 只能在 `TPL_APPLICATION` 调 `LvglPortPoll()`**

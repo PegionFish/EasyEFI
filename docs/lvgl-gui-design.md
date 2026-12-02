@@ -238,7 +238,7 @@ LvglPortDeinit()    关泵 → 释放 display/缓冲 → lv_deinit() → 复位 
 超时静默：
 
 - 默认 `GUI_TYPEAHEAD_TIMEOUT_MS = 1200`（`GuiView.h:303`）；`GuiViewTypeAheadExpired()` 过期时**内部自行清空**并返回 TRUE，调用方因此总是"先判过期、再喂键"。
-- 时间戳由调用方喂入，使整条判定仍是纯函数、宿主单测不需要真实时钟（`GuiView.h:160-161`）。**注意**：该注释写的 `LvglPortTickMs()` 是旧名，真实导出是 `LvglTickGetMs()`（`Include/Contract/LvglPort.h:100`，实现 `Library/LvglPortLib/TickTimer.c:129`），glue 取毫秒请用它。
+- 时间戳由调用方喂入，使整条判定仍是纯函数、宿主单测不需要真实时钟（`GuiView.h:160-161`）。**注意**：真实导出是 `LvglTickGetMs()`（`Include/Contract/LvglPort.h:100`，实现 `Library/LvglPortLib/TickTimer.c:129`），glue 取毫秒请用它；早期草案注释里的 `LvglPortTickMs()` 是本仓从未存在过的假名字，已在契约头改正。
 - 注释说阈值"可被 PCD 覆盖"（`GuiView.h:303`），但 `EasyEfiPkg/EasyEfiPkg.dec:11-15` 现有 4 条 PCD 里**没有** GUI 超时项（只有 `PcdEditorMaxFileSize`/`PcdPreviewMaxBytes`/`PcdUndoDepth`/`PcdSkipTimeoutDefault`）→ 真要覆盖需新增一条，属 GuiCoreLib/GuiDemo 流的待办。
 - 缓冲满（8 位）后继续打不再追加但仍算 `Consumed`（`GuiView.h:326`），避免"打错字把页面键吞了"变成"打错字触发别的动作"。
 
