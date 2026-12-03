@@ -619,7 +619,7 @@ for sz in $SIZES; do
   # 组装命令行：--font、--size、--bpp、--symbols 不用（改走 -r 码位，避免 argv 的
   # Unicode 传参在 Windows cmd/Git Bash 里被代码页改写）；-r 分块，每块 ≤ 24 区间。
   argv=( --font "$FONT" --size "$sz" --bpp "$BPP" --format lvgl
-         --lv-font-name "$sym" --relative-project-path "$REPO_ROOT" )
+         --lv-font-name "$sym" )   # 不传 --relative-project-path：lv_font_conv 1.5.3 无此选项（实测 error: unrecognized arguments）
   if [ "$KERNING" = "none" ]; then argv+=( --no-kerning ); else argv+=( --force-fast-kern-format ); fi
   [ "$DO_COMPRESS" = "1" ] || argv+=( --no-compress --no-prefilter )
   chunk="" ; nchunk=0
