@@ -65,8 +65,17 @@ MOD_BASE="$(basename "$MOD")"
 [ -f "$WS/$DSC" ]  || die "找不到 DSC：$WS/$DSC"
 [ -d "$EDK2" ]     || die "edk2 树不存在：$EDK2（用 EDK2_DIR 指定；见 docs/build-recipe.md）"
 [ -f "$EDK2/edksetup.sh" ] || die "$EDK2 下没有 edksetup.sh（不像 edk2 根目录）"
-ls "$EDK2/BaseTools/Bin/"Linux*/GenFw >/dev/null 2>&1 \
-  || die "BaseTools 未编译（缺 $EDK2/BaseTools/Bin/Linux*/GenFw）：先 make -C $EDK2/BaseTools，否则报 Unable to find the real 'GenFw'"
+# GenFw 的落点随 BaseTools 版本而变：老树编到 Bin/Linux<arch>/，stable202608 编到
+# Source/C/bin/ 并用 BinWrappers/PosixLike/ 上 PATH。只认第一种会把已编好的树判成"未编译"，
+# 构建在第一条命令前就 die（2026-12-03 在 Fedora aarch64 构建机上实测撞到）。
+GENFW=""
+for _cand in "$EDK2"/BaseTools/Bin/Linux*/GenFw \
+             "$EDK2/BaseTools/Source/C/bin/GenFw" \
+             "$EDK2/BaseTools/BinWrappers/PosixLike/GenFw"; do
+  if [ -x "$_cand" ]; then GENFW="$_cand"; break; fi
+done
+[ -n "$GENFW" ] \
+  || die "BaseTools 未编译（Bin/Linux*/GenFw、Source/C/bin/GenFw、BinWrappers/PosixLike/GenFw 三处都没有）：先 make -C $EDK2/BaseTools，否则报 Unable to find the real 'GenFw'"
 
 # ---- 预检 1：-m 的模块必须在 DSC 的 [Components]（沿 !include 链找）------------
 # 依据：build.py 只在 Pa.Platform.Modules（= DSC 解析出的组件表）里匹配 -m 参数，
@@ -171,6 +180,7 @@ export GCC_AARCH64_PREFIX=""
 cd "$WORKSPACE"
 
 note "WORKSPACE=$WORKSPACE"
+note "GenFw=$GENFW"
 note "PACKAGES_PATH=$PACKAGES_PATH  EDK_TOOLS_PATH=$EDK_TOOLS_PATH"
 note "CONF_PATH=$CONF_PATH  (edksetup --reconfig 每次会用 BaseTools/Conf 模板覆盖这里的 *.txt)"
 note "module=$MOD  arch=$ARCH  toolchain=$TC  dsc=$DSC  target=RELEASE"
