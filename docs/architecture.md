@@ -351,19 +351,19 @@ GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 | 编号 | 债项 | 证据（文件:行） | 影响（阻断=功能不成立 / 隐性=能跑但迟早踩 / 维护=只影响一致性） | 处置顺序 |
 |---|---|---|---|---|
-| D-1 | ~~契约注释引用**不存在的** API `LvglPortTickMs()`~~ **已修（42da75f）** | `Contract/GuiView.h:160-161` 现写明用 `LvglTickGetMs`（`Contract/LvglPort.h:100`、`LvglPortLib/TickTimer.c:129`），并把"本仓从未导出过 LvglPortTickMs"作为警示留在注释里；`docs/lvgl-gui-design.md:241`、`docs/gui-verification.md:516` 两处同源口径已跟改 | 已消除 | 完成 |
+| D-1 | ~~契约注释引用**不存在的** API `LvglPortTickMs()`~~ **已修（76cd8ab）** | `Contract/GuiView.h:160-161` 现写明用 `LvglTickGetMs`（`Contract/LvglPort.h:100`、`LvglPortLib/TickTimer.c:129`），并把"本仓从未导出过 LvglPortTickMs"作为警示留在注释里；`docs/lvgl-gui-design.md:241`、`docs/gui-verification.md:516` 两处同源口径已跟改 | 已消除 | 完成 |
 | D-2 | 事件循环归属不一致：3 个应用在 glue，Editor 在 core | `LauncherGlue.c:643`、`FileManagerGlue.c:268`、`GuiDemo/UefiMain.c:580` vs `EditorCore.h:36`（`EdRun`） | 维护 | 4 |
 | D-3 | "core 只依赖 Ops 表"与现实不符：Editor 无 Ops 表，其余 core 也直调契约函数 | `EditorCore.h:4-6`、`LauncherCore.c`（45 处 `Tui*` 调用）、`LauncherCore.h:84` | 维护（规则文本需改写，不是代码改） | 3 |
 | D-4 | GUI→TUI 回退路径**未实现**：`LvglPortDisplayReady()` 无应用调用点；GuiDemo 失败即退出 | `Contract/LvglPort.h:102-110`；`GuiDemo/UefiMain.c:476-485`；调用点仅 `InputMouse.c:770`、`CjkFont.c:1481/1670` | 阻断（裁定 1 的落空面） | 2 |
 | D-5 | GUI 阈值未走 PCD，DEC 无 GUI token | `EasyEfiPkg.dec:11-15`（仅 4 个 TUI 时代 token）、`GuiView.h:312`、`LvglFont.h:48-59`、`LvglPortLib.inf` 注释 | 隐性 | 5 |
 | D-6 | 中文可显示性目前只由 LVGL 自带的 `lv_font_simsun_16_cjk` 撑着：`LvglFontCjkLib` **零消费者**（两个应用的 INF 里只有注释，接线是刻意留的两行开关） | `Application/GuiDemo/GuiDemo.inf:46-49`（`# LvglFontCjkLib` + `-DGUI_DEMO_WITH_CJK_FONT`）、`Application/GuiMini/GuiMini.inf:6-10`（依赖策略：Mini 刻意不链，好让四层基座能单独定论）、`EasyEfiPkg.dsc:67` 只有映射 | 阻断（链路空转），但属**已知且刻意的解耦**，不是漏接——打开只需两行 | 2 |
 | D-7 | `EASYEFI_RAN` 只由 Launcher/Editor 置位 | `LauncherGlue.c:608/636/672`、`EditorGlue.c:204`；FM/GuiDemo 无 | 隐性（兼容布局架构探测误判） | 4 |
-| D-8 | ~~烘焙字体产物名与探测名不匹配~~ **已修（`6b9ac09` 一并核对，本行只留事实）**：脚本现在同时产 `generated/lv_font_cjk_<px>.c`、`generated/baked-fonts.inc` **和** `generated/LvglFontCjkBaked.h` 聚合头，`CjkFont.c:133-140` 双路径 `__has_include` 命中它；缺产物时 `gCjkBakedFonts[]` 退化成 `{0,NULL,0,0}` 空表哨兵，① 层在编译期整层消失 | `tools/font/gen-cjk-font.sh:5-7`（产物三件）+ 同文件 `--check-only` 校验（`:526-529` 四处一致性）、`CjkFont.c:133-140`；`generated/` 目录当前仍不存在 | 已不构成名字错配，只剩"这台机器没烘焙"（需 node + `lv_font_conv`） | 2（构建机有 node v22.23.1 但 npm registry 不可达，见 `docs/font-cjk-budget.md` §7 第 1 步） |
+| D-8 | ~~烘焙字体产物名与探测名不匹配~~ **已修（`d0ecb92` 一并核对，本行只留事实）**：脚本现在同时产 `generated/lv_font_cjk_<px>.c`、`generated/baked-fonts.inc` **和** `generated/LvglFontCjkBaked.h` 聚合头，`CjkFont.c:133-140` 双路径 `__has_include` 命中它；缺产物时 `gCjkBakedFonts[]` 退化成 `{0,NULL,0,0}` 空表哨兵，① 层在编译期整层消失 | `tools/font/gen-cjk-font.sh:5-7`（产物三件）+ 同文件 `--check-only` 校验（`:526-529` 四处一致性）、`CjkFont.c:133-140`；`generated/` 目录当前仍不存在 | 已不构成名字错配，只剩"这台机器没烘焙"（需 node + `lv_font_conv`） | 2（构建机有 node v22.23.1 但 npm registry 不可达，见 `docs/font-cjk-budget.md` §7 第 1 步） |
 | D-9 | 第二套卷发现实现（LogLib 自带 SFS 枚举） | `Contract/LogOps.h:14-15`、`LogLib.c:56-70` | 维护（**有意为之**，不建议合并，只需登记例外） | 8 |
 | D-10 | 列表/直跳语义双实现（TuiWidget vs GuiView），一致性靠注释 | `TuiWidget.h:29-32` vs `GuiView.h:151-153/361-364` | 维护 | 6 |
 | D-11 | GUI 契约传递性依赖 TUI 契约（`GuiView.h→EditorModel.h→TuiScreen.h→TuiTheme.h`） | `GuiView.h:43`、`EditorModel.h:10` | 维护（当前只用类型；一旦 GUI 想换属性体系就卡住） | 7 |
 | D-12 | 规则未登记的受控例外：纯逻辑库 include `<Library/PcdLib.h>`；契约头 include `<Library/JsonLib.h>` | `ConfigCoreLib/ConfigCoreInternal.h:16`、`Contract/JsonDom.h:34` | 维护 | 6 |
-| D-13 | ~~元文件注释仍写"ASCII only：BaseTools 按宿主 locale 解析"~~ **已改完**：`LvglFontCjkLib` 那处随 `6b9ac09` 改，余下两处本轮卫生提交改；三处都换成"UTF-8 无 BOM 才是唯一硬约束 + 指向 `docs/pins/S22-lvgl.md` 的纠正" | `LvglPortLib/module.dsc.inc:2-7`、`LvglInputLib/module.dsc.inc:2-6`、`LvglFontCjkLib/module.dsc.inc:2-4`；三文件首 3 字节实测 `23 20 4c`（无 BOM） | 已消除（后续 agent 不会再被引导回改成纯 ASCII） | 完成 |
+| D-13 | ~~元文件注释仍写"ASCII only：BaseTools 按宿主 locale 解析"~~ **已改完**：`LvglFontCjkLib` 那处随 `d0ecb92` 改，余下两处本轮卫生提交改；三处都换成"UTF-8 无 BOM 才是唯一硬约束 + 指向 `docs/pins/S22-lvgl.md` 的纠正" | `LvglPortLib/module.dsc.inc:2-7`、`LvglInputLib/module.dsc.inc:2-6`、`LvglFontCjkLib/module.dsc.inc:2-4`；三文件首 3 字节实测 `23 20 4c`（无 BOM） | 已消除（后续 agent 不会再被引导回改成纯 ASCII） | 完成 |
 | D-14 | 镜像校验面只覆盖 GPT，文件缺失与字体目录缺失均不可见；QEMU 引导检查失败被吞 | `verify-image.sh:12-24`、`integrate.sh:63/66`、`AGENTS.md:75` | 隐性 | 5 |
 | D-15 | X64 走 CLANGDWARF 时 `-DUEFI_BUILD` 是否生效**无法本机核实** | 平台侧只有 `EasyEfiPkg.dsc:36` 的 `GCC:*_*_*_CC_FLAGS = -DUEFI_BUILD`；28 个 INF 只有 `GCC:` 一行（EasyEfiPkg 内 27 个 + `boot/ShellRunner/ShellRunner.inf`），只有 4 个 LVGL 库补了 `CLANGDWARF:`（`LvglLib.inf` BuildOptions、`LvglPortLib.inf`、`LvglInputLib.inf`、`LvglFontCjkLib.inf`）；`LvglFontCjkLib.inf` 注释自述风险 | 阻断（若 tools_def 的 CLANGDWARF FAMILY≠GCC，则 `LOG()` 静默为空、`EfiCompat.h` 走宿主分支） | **1（构建机首查项）** |
 | D-16 | PCD 读取宏不一致（`FixedPcdGet32` vs `PcdGet32`） | `EditorGlue.c:182` vs `FileManagerGlue.c:257`、`LauncherGlue.c:631`、`GuiDemo/UefiMain.c:471` | 维护 | 7 |
@@ -380,7 +380,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 真机固件差异）；本表只记**结构性**风险（边界、契约、命名、重复实现、接线缺口）。
 
 > **leader 复核戳（2026-12-03）**：本表在六条流并行期间写成，落笔时其它流又动了同一批文件，所以"现状"是带时间戳的。
-> 回读源码逐条重验后改了四行：D-1（契约头 `LvglPortTickMs` 假名字已在 `42da75f` 改掉，两处文档同步）、
+> 回读源码逐条重验后改了四行：D-1（契约头 `LvglPortTickMs` 假名字已在 `76cd8ab` 改掉，两处文档同步）、
 > D-6（补上"零消费者是刻意解耦、打开只要两行"的现状）、D-8（烘焙脚本与探测名**已对齐**：
 > `tools/font/gen-cjk-font.sh:5-7` 产 `generated/LvglFontCjkBaked.h` 聚合头，`CjkFont.c:133-140` 双路径
 > `__has_include` 探测并在缺产物时退化成空表哨兵——剩下的只是"没烘焙"，不是名字错配）、

@@ -44,7 +44,7 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 
 本轮范围按用户裁定收敛为**架构分层与技术基座**，不做界面风格选型（A/B/C/D）、不迭代 mockup、不打磨控件外观。`docs/ui-mockups.html`（键盘优先参考页，已实证）与 `docs/lvgl-gui-design.md` 保留不动，作为后续前端讨论素材。
 
-**已入库（逐模块 commit）**：`c130bc9` LVGL 上游获取与 pin → `bad7b96` LvglLib（lv_conf.h + 311 TU 源清单 + 门面头）→ `e5c7665` LvglPortLib（GOP 显示 / tick / 内存钩子 / 1ms 事件泵）→ `4b0d58a` LvglInputLib（键盘第一等、指针可选）→ `be547b5` 字体管线（fetch.sh + LvglFontCjkLib 四级降级 + tools/font）→ `6955b91` QEMU 指针注入与像素断言 → `f97141e` 设计文档 → `6a3bf98`/`ab6da99` 文档修正 → **`42da75f` GuiCoreLib + `Contract/GuiView.h`（键位表收敛为 F1/F2/F9 + Ctrl 组合 + 标点，19/23/21 行）→ `be5847a` §6.2 同源同步 → `d5e5c99` gui-verification 验收矩阵 + `tests/expect/gui-*.txt` → `7b97832` `docs/architecture.md` 架构债 D-1…D-20 → `32d9475` build-recipe 的 S22 接线章节**。以上除 `42da75f` 之后的三笔是文档外，代码块**全部仍未编译验证**（本机无编译器）。
+**已入库（逐模块 commit）**：`241b4b8` LVGL 上游获取与 pin → `56c5582` LvglLib（lv_conf.h + 311 TU 源清单 + 门面头）→ `bc8afdd` LvglPortLib（GOP 显示 / tick / 内存钩子 / 1ms 事件泵）→ `4aa608f` LvglInputLib（键盘第一等、指针可选）→ `77fe0d3` 字体管线（fetch.sh + LvglFontCjkLib 四级降级 + tools/font）→ `a5e36c2` QEMU 指针注入与像素断言 → `df1ba23` 设计文档 → `b1885f0`/`08ad18d` 文档修正 → **`76cd8ab` GuiCoreLib + `Contract/GuiView.h`（键位表收敛为 F1/F2/F9 + Ctrl 组合 + 标点，19/23/21 行）→ `6849e15` §6.2 同源同步 → `8ba0e33` gui-verification 验收矩阵 + `tests/expect/gui-*.txt` → `ebddeeb` `docs/architecture.md` 架构债 D-1…D-20 → `e15ea6e` build-recipe 的 S22 接线章节**。以上除 `76cd8ab` 之后的三笔是文档外，代码块**全部仍未编译验证**（本机无编译器）。
 
 **仍未提交的工作树**：`Application/GuiDemo/**`、`Application/GuiMini/**`、`Library/Lvgl{Port,Input,FontCjk}Lib/**`、`tools/font/{gen-cjk-font.sh,check.sh}`、`scripts/{build-one.sh,build-module.sh}`、`EasyEfiPkg.dsc` 的 6 行 `!include`、`docs/ui-mockups.html`；另有 9 个纯权限位（100755→100644、0 行内容差异）的假变更长期存在，任何 `git add -A` 都会误吞。
 
@@ -113,9 +113,9 @@ git status --porcelain | grep -v '^ M'                                  # 期望
 
 ### 本轮已入库 / 未入库（对账用）
 
-`scripts`/`tools`/`docs`/契约四块的本地链：`fd6dd18` → `a33a235` → `c80b32c` → `864dbd6` → `a9093db` →
-`dbe4988`（docs 引用体检 51 行）→ `c4ec0f9`（门 `--all-md` + `tools/keybar-length.pl`）→ `85d340b`（契约
-`:329` 注释 + architecture）→ `703e092`（triage §5 量级 + HANDOFF 结案）。**仍未提交**：`Application/GuiDemo/**`、
+`scripts`/`tools`/`docs`/契约四块的本地链：`d4f2c1c` → `68dd9a4` → `6f35eb1` → `2332382` → `57f128c` →
+`112e4b6`（docs 引用体检 51 行）→ `9971db6`（门 `--all-md` + `tools/keybar-length.pl`）→ `fca7981`（契约
+`:329` 注释 + architecture）→ `47e2a7e`（triage §5 量级 + HANDOFF 结案）。**仍未提交**：`Application/GuiDemo/**`、
 `Application/GuiMini/**`、`Library/Lvgl{Port,Input,FontCjk}Lib/**`、`tools/font/*`、`scripts/{build-one,build-module}.sh`、
 `docs/ui-mockups.html` 与 DSC 的 6 行 `!include`——这些都是"改到一半、未经编译器证明"的状态，接手者**逐 diff 复核**
 后才能提交（见 §0.9「报告可信度」）。

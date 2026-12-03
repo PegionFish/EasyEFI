@@ -41,7 +41,7 @@ cd EasyEfiPkg/Library/GuiCoreLib && make -f host.mk test   # 需要 gcc + ASan/U
 `test_guiview.c`，而本机没有 C 编译器、也没有 ASan——**改完无法证明没改坏**。
 ③④ 虽已判定为测试侧问题，也仍要跑一次 `make -f host.mk test` 才知道全绿。
 所以本轮只登记定责与最小修复，代码改动等能跑宿主回归的机器（有 gcc15 的那台——
-`7084951` 的 message 就是以"gcc15 下宿主编译会直接报错"为前提写的）一次做完。
+`12509e3` 的 message 就是以"gcc15 下宿主编译会直接报错"为前提写的）一次做完。
 
 ## 3. 重跑后要回填的东西
 

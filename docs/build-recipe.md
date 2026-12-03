@@ -167,7 +167,7 @@ bash tools/check-comments.sh                      # 默认扫 EasyEfiPkg + boot�
 bash tools/check-comments.sh <文件或目录>…          # 指定范围；目录展开为 .c/.h/.S
 ```
 
-本机 2026-12-03 实跑：修完 `8a5ab1a` 三处，再修 `AArch64GetSystemCount.S:20`（注释里写了
+本机 2026-12-03 实跑：修完 `ae8e990` 三处，再修 `AArch64GetSystemCount.S:20`（注释里写了
 星号斜杠配对的块注释示例 → 1 处 NESTED + 1 处 UNMATCHED，后果是第 22 行那句
 `#include <AsmMacroLib.h>` 从注释文字变成真 include）之后，全树 **0 发现**。
 **这脚本查不到的两类要人工看**：注释提前结束后"漏出来"的那行代码（表现为大片注释变成代码），
