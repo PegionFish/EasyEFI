@@ -237,7 +237,7 @@ UI 形态：窗口标题栏下方一条**一次性横幅**，不弹窗、不阻�
 本机没有 node/edk2/gcc，以下**全部未执行**，任何"字体已可用"的说法在跑完本节前都不成立。
 
 ```bash
-# 1) 烘焙（必须在有 node 的机器跑，产物入库；服务器无 node）
+# 1) 烘焙（构建机**有** node v22.23.1，旧记录"服务器无 node"错；但 lv_font_conv 装不上——npm registry 实测 20s 超时，需先在有代理的机器取 tarball 再离线装）
 npm i -g lv_font_conv@1.5.3                      # Windows 侧先走代理 127.0.0.1:10808
 bash tools/font/gen-cjk-font.sh --list-only \
      --font third_party/fonts/NotoSansSC-Regular.otf --sizes "16 24" \
