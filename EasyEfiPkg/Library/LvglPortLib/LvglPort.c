@@ -45,6 +45,7 @@
 #include "LvglPortInternal.h"
 
 #include <Uefi.h>
+#include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 /// 移植层已就绪（含 display 与事件泵状态）。
