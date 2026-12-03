@@ -164,6 +164,19 @@ D-23 结案。取证细节与新行号见 `docs/guicore-host-test-triage.md` §6
 **历史改写**：`main` 由 `283ae04` 改写为当前 tip（HEAD 的 **tree 逐字节不变**，100755 条目 8=8，
 工作树未被触碰，备份在 `refs/backup/pre-scrub-main`）。代价是 40 个提交全部换号，tracked 文档里
 26 个短 SHA 已同轮改指新号。**下一个 Session 若再做历史改写，必须连这笔账一起收尾。**
+（该备份已于 push 验证后删除并 `gc --prune=now`，本地不再残留含地址的对象。）
+
+**字体烘焙（拍板 6）现状**：烘焙链路第一次真跑通了工具侧——构建机 npm 不可达，但
+`lv_font_conv@1.5.3` 的 tarball **自带依赖闭包**，本机 `curl` 取包传上去解包、用脚本已有的
+`LFC_CMD` 指过去即可离线跑（实测 `--version` = 1.5.3，与锁定版本一致）。过程中修掉一个
+从未真跑过的 bug：脚本传的 `--relative-project-path` 在 1.5.3 里不存在（`ab89185`）。
+**卡点是内容不是工具**：`punct-cjk.txt` 里有 **24 个码位 Noto Sans CJK SC 根本没有**
+（U+201B U+203D U+2120 U+21D3 U+25CD U+2611 ☑ U+2618 U+263A U+263B U+26AA U+26AB U+26C4
+U+26D4 U+26E9 U+26F3 U+26F5 U+270D U+2714 U+2715 U+2716 U+2717 U+2718 U+2764 U+2794），
+而 lv_font_conv 对"区间内一个字符都没有"是 **fatal**，所以烘焙零产物退出。三条出路待定：
+给脚本加"按字体覆盖过滤码位"、从那两个字表里删掉这 24 个、或换/加一个含符号的字源。
+另外 `docs/font-cjk-budget.md` §7 的 runbook 写的字文件名是 `NotoSansSC-Regular.otf`，
+实际 pin 的是 `NotoSansCJKsc-Regular.otf`（16,437,364 B / sha `2c76254f6fc3…`，已上传构建机核对一致）。
 
 ---
 
