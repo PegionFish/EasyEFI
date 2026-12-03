@@ -415,7 +415,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 
 本轮实读并据此下结论的文件（只读、未修改）：
 
-- 顶层与规则：`AGENTS.md:30-101`、`HANDOFF.md:30-47`、`.gitignore`、`EasyEfiPkg.dsc`（全文 68 行，`[Components]` 随并行流增删而变，故意不写行号区间）、`EasyEfiPkg.dec:11-17`；
+- 顶层与规则：`AGENTS.md:30-101`、`HANDOFF.md` 的 §0.5（故意不带行号：每轮都会在 §0.9/§0.95 插段，写区间必漂）、`.gitignore`、`EasyEfiPkg.dsc`（全文 68 行，`[Components]` 随并行流增删而变，故意不写行号区间）、`EasyEfiPkg.dec:11-17`；
   契约 `EasyEfiPkg/Include/Contract/` 全部 19 个头 + `Include/Library/LvglLib.h`。
 - 构建声明：`Application/{Launcher,FileManager,Editor,GuiDemo}/*.inf` 与 `module.dsc.inc`、
   `Library/*/{*.inf,module.dsc.inc}`（18 个库目录全量）、`boot/ShellRunner/ShellRunner.inf`、

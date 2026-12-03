@@ -1,6 +1,6 @@
-# EasyEFI 交接文档（2026-11-27，S19 已提交 d070173；S22 图形栈基座进行中，见 §0.9）
+# EasyEFI 交接文档（两条线：S19 镜像/工具链已提交 `d070173`；S22 图形栈基座进行中，接手先读 §0.95）
 
-> 一句话现状：**镜像已修好并重建（SHA 2aed1d10…），但 U 盘里还是旧镜像**；下一步是重刷 U 盘并让用户在 ARM PC（4K 屏）上复验。代码改动已提交为 `d070173`（main）。
+> 一句话现状（2026-12-03）：**两条线并存**。S19 —— 镜像已修好并重建（SHA 2aed1d10…），但 U 盘里还是旧镜像，下一步是重刷并让用户在 ARM PC（4K 屏）复验（§1、§5）。S22 —— 图形栈的契约、文档、门禁已逐块入库，模块代码**全部未经编译器证明**、宿主单测还红 5 条（已定责），接手请按 §0.95 的顺序走。
 
 ---
 
@@ -63,7 +63,73 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 
 ---
 
-## 1. 当前状态（哪些已验证、哪些没有）
+## 0.95 S22 接手清单（2026-12-03 收尾；**新 Session 从这一节开始读**）
+
+### 第 0 步 · 跑三门（串行，约 2–3 分钟，本机就能跑）
+
+```bash
+cd /d/EasyEFI
+bash tools/check-citations.sh --all-md --strict --quiet; echo "rc=$?"   # 期望 rc=0（本轮收尾 0 WARN / 0 FAIL / 7 个文件 SKIP；PASS 数随引用多少浮动）
+bash tools/check-secrets.sh --quiet; echo "rc=$?"                       # 期望 0；自检：bash tools/check-secrets.sh --self-test
+perl tools/keybar-length.pl                                             # ① 号红的量级（默认 CAP=256，可传 288 对比）
+git status --porcelain | grep -v '^ M'                                  # 期望空：出现 ?? 就是临时文件没清；` M` 的应当只有 DSC + 8 个权限位假变更
+```
+
+三门任一非 0 先修门再动内容：这个仓库的错误会顺着 `文件:行号` 引用传染给下一个 Session。
+改过 `.c/.h/.S` 的话再加 `bash tools/check-comments.sh`（它只扫这三种，改 docs 时必报"没有可扫文件"，属正常）。
+
+### 第 1 步 · 读四份东西（顺序有意义）
+
+本节 §0.9（现状快照与红线）→ `docs/guicore-host-test-triage.md` §1 逐条定责 + §4 契约侧进展 + §5 ① 的量级 →
+`docs/build-recipe.md` 的「S22 图形栈构建接线」与「待裁决」第 1 条（已结案为**待上机**）→ `docs/architecture.md`
+的债表 D-1…D-24（本轮新增 D-21 `LV_` 前缀、D-22 内网地址出库、D-23 宿主红、D-24 行号引用）。
+
+### 第 2 步 · 先确认手上有没有 edk2 工具链（能做的事完全不同）
+
+- **没有 cc/make**（= 本机现状，别指望绕过）：只能做契约、文档、引用体检、静态量测脚本、验收矩阵、用例文案。
+  本轮 5 条宿主红因此**只定责不修**——修了也无法证明。任何时候都不许写"编译通过 / 测试全绿 / 能跑"。
+- **有 edk2 工具链**：`bash scripts/build-one.sh <模块.inf> X64`（再 AARCH64）自下而上串行编：LvglLib →
+  LvglPortLib → LvglInputLib → LvglFontCjkLib → GuiCoreLib → GuiDemo → GuiMini；然后 `make -f host.mk test`
+  复跑那 5 条红（改代码前先读 triage §5，别顺手"修测试"）；**最后**才单独一个 commit 接 DSC。
+  GuiMini 同规则：先手工编过才进，编不过就不进。edk2 build 严禁多流并发（会产生假错）。
+
+### 第 3 步 · 这 4 件事等用户拍板（没拍板就改代码 = 越权）
+
+| # | 待决 | 本轮的默认倾向（**均未实施**） |
+|---|---|---|
+| 1 | PgDn 语义三方不一致：契约 `GuiView.h:140`、实现、用例各说一套 | 定"下页后选中落在本页首行"还是"保持相对位"，然后三处一起同步 |
+| 2 | 键位条装不下时：整条丢弃 + `EFI_BUFFER_TOO_SMALL` 被上层 `(VOID)` 吞掉 | 契约明写"至少渲染放得下的部分、退出键优先占位"；`GUI_VIEW_STATUS_CHARS` 256→288（三表零截断，代价清单见 triage §5） |
+| 3 | AARCH64 要不要 `LV_USE_TINY_TTF=1` | 要矢量中文兜底就得先解 `stb_truetype` 浮点 vs `-mgeneral-regs-only`；不解决则 AARCH64 只走烘焙点阵 / ASCII 降级 |
+| 4 | DSC 接线与 GuiDemo/GuiMini 进镜像的时机 | 顺序：tiny_ttf 取舍 → 双架构真编过 → 单独 commit；`scripts/integrate.sh`、`boot/startup.nsh` 本轮按裁定**未改** |
+
+### 红线（不可协商，任何 Session 都有效）
+
+仓库是**公开**的（`PegionFish/EasyEFI`）⇒ 内网构建机地址、`.psacowork/` 下的明文凭据、`AGENTS.md` 的原文内容
+一律不得出现在任何 tracked 文件、commit message、构建日志或对本会话的回复里（机器门：`tools/check-secrets.sh`）。
+**只本地 commit，不 push**；**不从本机 SSH 到构建机**；不使用破坏性 git（`reset --hard`、`clean -f`、`branch -D`、
+`checkout --`）；`git add` 永远写显式路径，**不要 `git add -A`**（会吞掉那 8 个 `100755 => 100644` 的权限位假变更）。
+`EasyEfiPkg/EasyEfiPkg.dsc`（工作树里还有 6 行未提交的 `!include`）、`scripts/integrate.sh`、`boot/startup.nsh`
+是 **leader 文件**：本轮只读不写。唯一的内容硬规则是**文件不带 BOM**。
+
+### 本轮已入库 / 未入库（对账用）
+
+`scripts`/`tools`/`docs`/契约四块的本地链：`fd6dd18` → `a33a235` → `c80b32c` → `864dbd6` → `a9093db` →
+`dbe4988`（docs 引用体检 51 行）→ `c4ec0f9`（门 `--all-md` + `tools/keybar-length.pl`）→ `85d340b`（契约
+`:329` 注释 + architecture）→ `703e092`（triage §5 量级 + HANDOFF 结案）。**仍未提交**：`Application/GuiDemo/**`、
+`Application/GuiMini/**`、`Library/Lvgl{Port,Input,FontCjk}Lib/**`、`tools/font/*`、`scripts/{build-one,build-module}.sh`、
+`docs/ui-mockups.html` 与 DSC 的 6 行 `!include`——这些都是"改到一半、未经编译器证明"的状态，接手者**逐 diff 复核**
+后才能提交（见 §0.9「报告可信度」）。
+
+### 本机环境事实（省得重新试错）
+
+`perl` 可用（本轮的引用体检与键位条量测都靠它）；`python3` 是 WindowsApps 占位、不可用；无 cc/make/node/ASan；
+Git Bash 没有 `rev`。每次 Bash 调用结束都会把 cwd 复位到会话目录 ⇒ 命令要写成 `cd /d/EasyEFI && …`。
+提交身份不在配置里：`git -c user.name=PegionFish -c user.email=<见本地 git 配置或 AGENTS.md> commit -- <路径>`。
+LF→CRLF 的 warning 是 autocrlf 的正常噪音，不是改动。
+
+---
+
+## 1. 当前状态（**这是 S19 那条线**，2026-11-27；S22 图形栈见 §0.9 / §0.95）
 
 ### 已修复 + 已验证（QEMU 双架构 + 宿主单测）
 
@@ -233,7 +299,7 @@ python3 scripts/qemu-screenshot.py --arch aa64 --image easyefi-integrated.img \
 
 ---
 
-## 9. 交接后 TODO（按优先级）
+## 9. 交接后 TODO（按优先级，S19 口径；S22 的待拍板见 §0.95 第 3 步）
 
 1. **重刷 U 盘**（§5 命令，需要用户在 Terminal 输一次密码），确认 `FLASH_RESULT=OK`；然后请用户在 ARM PC + 4K 屏上复验：字体大小、按键是否流畅、FileManager/Editor 是否正常。
 2. 若仍进 Shell 不自动进菜单 → 按 §6.1 排查 startup.nsh（先问用户是否按了 ESC）。
