@@ -1,6 +1,6 @@
 # EasyEFI 交接文档（两条线：S19 镜像/工具链已提交 `d070173`；S22 图形栈基座进行中，接手先读 §0.95）
 
-> 一句话现状（2026-12-04）：**两条线并存**。S19 —— 镜像已修好并重建（SHA 2aed1d10…），但 U 盘里还是旧镜像，下一步是重刷并让用户在 ARM PC（4K 屏）复验（§1、§5）。S22 —— 图形栈**已在构建机上真编真链**（GuiDemo/GuiMini 三组合出 .efi，见 §0.96），宿主单测由 5 红降到 2 红（剩两条正是待拍板项）；协作口径新增一条：**逐步 commit 且 push 到 GitHub**（§0.5 第 7 条已改）。新 Session 仍从 §0.95 读，但必须先读 §0.96 的改号与改线。
+> 一句话现状（2026-12-04）：**两条线并存**。S19 —— 镜像已修好并重建（SHA 2aed1d10…），但 U 盘里还是旧镜像，下一步是重刷并让用户在 ARM PC（4K 屏）复验（§1、§5）。S22 —— 图形栈**已在构建机上真编真链**（GuiDemo/GuiMini/三个 TUI 应用在 AARCH64+CLANGDWARF 与 X64+CLANGDWARF 下全绿，见 §0.96），宿主单测 **26 tests / 0 failed**（D-23 结案），四条拍板里 1/2/3 已落地、4 待解释；协作口径为**逐步 commit 且 push 到 GitHub**。新 Session 从 §0.95 读，但必须先读 §0.96 的改号与改线。
 
 ---
 
@@ -95,12 +95,12 @@ git status --porcelain | grep -v '^ M'                                  # 期望
 
 ### 第 3 步 · 这 4 件事等用户拍板（没拍板就改代码 = 越权）
 
-| # | 待决 | 本轮的默认倾向（**均未实施**） |
+| # | 待决 | 状态（2026-12-04 用户拍板） |
 |---|---|---|
-| 1 | PgDn 语义三方不一致：契约 `GuiView.h:140`、实现、用例各说一套 | 定"下页后选中落在本页首行"还是"保持相对位"，然后三处一起同步 |
-| 2 | 键位条装不下时：整条丢弃 + `EFI_BUFFER_TOO_SMALL` 被上层 `(VOID)` 吞掉 | 契约明写"至少渲染放得下的部分、退出键优先占位"；`GUI_VIEW_STATUS_CHARS` 256→288（三表零截断，代价清单见 triage §5） |
-| 3 | AARCH64 要不要 `LV_USE_TINY_TTF=1` | 要矢量中文兜底就得先解 `stb_truetype` 浮点 vs `-mgeneral-regs-only`；不解决则 AARCH64 只走烘焙点阵 / ASCII 降级 |
-| 4 | DSC 接线与 GuiDemo/GuiMini 进镜像的时机 | 顺序：tiny_ttf 取舍 → 双架构真编过 → 单独 commit；`scripts/integrate.sh`、`boot/startup.nsh` 本轮按裁定**未改** |
+| 1 | PgDn 语义三方不一致：契约 `GuiView.h:140`、实现、用例各说一套 | **已拍板并落地（`9fac836`）**：整页翻页——视口走整整 `VisibleRows` 行、两端钳制，选中落在新视口首行（两向同规则）；契约/实现/用例三处同批改齐 |
+| 2 | 键位条装不下时：整条丢弃 + `EFI_BUFFER_TOO_SMALL` 被上层 `(VOID)` 吞掉 | **已拍板并落地（`9fac836`）**：`GUI_VIEW_STATUS_CHARS` 256→**288**（"现代 64 位机器没理由用不起"）；用例里 5 处硬编码 `256` 一并改成宏，否则抬容量不生效 |
+| 3 | AARCH64 要不要 `LV_USE_TINY_TTF=1` | **已拍板：换 clang 保矢量中文**。实测 AARCH64+CLANGDWARF 下 `-mgeneral-regs-only` 根本不出现（那是 GCC 的 `CC_XIPCOMMON`），GuiDemo/GuiMini/Launcher/FileManager/Editor 全链 rc=0；用户另表示 x86 也可统一 clang 以简化依赖链（x86 本来就是 CLANGDWARF，真正待定的是**要不要把平台默认与 `integrate.sh` 的 tcdir 映射一起换**） |
+| 4 | DSC 接线与 GuiDemo/GuiMini 进镜像的时机 | **待解释后再动**（用户："需要详细 explain"）。前置条件（双架构真编过）本轮已满足，尚未接的那一笔是 `EasyEfiPkg/EasyEfiPkg.dsc` 的 6 行 `!include` + GuiMini 第 7 行 |
 
 ### 红线（不可协商，任何 Session 都有效）
 
@@ -156,9 +156,10 @@ lld/llvm-ar、make、node v22.23.1、edk2 树与 BaseTools（已编译，GenFw �
 没人读的 `Status`；`LvglPort.c` 用了 `DEBUG()` 却没 include `DebugLib.h`。另：**UEFI_DRIVER 不吃
 XIP flag**，所以"移植层第一个用 double 的模块编不过"这个担心对 `LvglMath.c` 不成立。
 
-**宿主回归 5 红 → 2 红**：⑤ 改判为实现缺陷（`GuiViewFormatMtime` 是 setter，被 `FmFillRow` 当
-appender 用），③④ 按定责只改测试；剩下 `:259`（PgDn）与 `:1980`（键位条容量）正是 §0.95 第 3 步
-的拍板 1、拍板 2。取证细节与新行号见 `docs/guicore-host-test-triage.md` §6。
+**宿主回归 5 红 → 2 红 → 0 红**：⑤ 改判为实现缺陷（`GuiViewFormatMtime` 是 setter，被 `FmFillRow` 当
+appender 用），③④ 按定责只改测试；剩下 `:259`（PgDn）与 `:1980`（键位条容量）由用户 2026-12-04 拍板后
+在 `9fac836` 落地（整页翻页 + `GUI_VIEW_STATUS_CHARS` 256→288），构建机复跑 **26 tests / 0 failed**，
+D-23 结案。取证细节与新行号见 `docs/guicore-host-test-triage.md` §6。
 
 **历史改写**：`main` 由 `283ae04` 改写为当前 tip（HEAD 的 **tree 逐字节不变**，100755 条目 8=8，
 工作树未被触碰，备份在 `refs/backup/pre-scrub-main`）。代价是 40 个提交全部换号，tracked 文档里
