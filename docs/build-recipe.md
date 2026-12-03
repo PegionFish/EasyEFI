@@ -119,16 +119,25 @@ sudo bash scripts/qemu-gui-smoke.sh --arch x64 --timeout 420       # X64 走 TCG
 
 ### 已核事实（读仓内文件得出）
 
-- `scripts/build-one.sh`（仓库版，`bash -n` 通过；**真实 edk2 构建从未跑过**——2026-12-03 01:08
-  只在 `/tmp/fakeedk2/edksetup.sh` 这棵假树上干跑过参数归一化与预检分支，证据是
+- `scripts/build-one.sh`（仓库版，`bash -n` 通过；**2026-12-03 起已在构建机上真跑过**——
+  此前只在 `/tmp/fakeedk2/edksetup.sh` 这棵假树上干跑过参数归一化与预检分支，证据是
   `Conf/.edksetup.log` 里那行 `fake edksetup --reconfig`）：架构名归一化
   （AA64/ARM64→AARCH64、X86_64/AMD64→X64）、工具链按架构取默认、`EASYEFI_WS`/`EDK2_DIR`
   可覆盖、`edksetup.sh --reconfig` 失败不再被静默吞掉、第 5 个参数起原样追加给 `build`。
   它**没有** `--record`，也不会写 `tests/expect/`。构建机上的 `~/EasyEFI/build-one.sh`
   是另一份更短的老脚本，两者别再混为一谈（有流把后者的行为记成了前者）。
+  **真跑暴露的第一个问题**：GenFw 预检只认 `BaseTools/Bin/Linux*/GenFw`，而 stable202608
+  把可执行文件放在 `BaseTools/Source/C/bin/`（实测 `GenFw` 在，构建机 2026-11-30 编的）
+  并经 `BinWrappers/PosixLike/` 上 PATH ⇒ 一棵**已经编好**的树被判成"BaseTools 未编译"，
+  任何模块在第一条命令前就 die。这正是"仓库版从未真跑"的直接原因。已改成三处并查
+  （`Bin/Linux*/` → `Source/C/bin/` → `BinWrappers/PosixLike/`），修完 AARCH64/X64
+  两条链才第一次真正走到编译器。
 - 平台 DSC 的聚合方式是 `!include <模块>/module.dsc.inc`（HEAD 已有 16 条）；S22 的 6 条
-  `!include` 目前只在本地工作树、**未提交**。`LvglLib`/`GuiCoreLib`/`GuiDemo` 三个碎片含
-  `[Components]`，`LvglPortLib`/`LvglInputLib`/`LvglFontCjkLib` 只含 `[LibraryClasses]`。
+  `!include` 目前只在本地工作树、**未提交**。`LvglLib`/`GuiCoreLib`/`GuiDemo`/`GuiMini`
+  四个碎片含 `[Components]`（GuiMini 已入库、只是顶层 DSC 没 !include 它，实测补一行就能编），
+  `LvglPortLib`/`LvglInputLib`/`LvglFontCjkLib` 只含 `[LibraryClasses]`
+  ——**后三者因此根本无法用 `-m` 单编**（预检直接 die，实测），要验证它们只能走上层的
+  `GuiDemo`/`GuiMini`，让 edk2 把库当依赖拉进来；这反而是更强的证据，因为它一路走到链接。
 - `EasyEfiPkg.dec` 没有 `[LibraryClasses]` 段（库类靠 INF 自列 + 碎片映射）；任何链 `LvglLib`
   的模块必须同时链 `LvglPortLib`（`lv_mem_*_core`），`CompilerIntrinsicsLib` 的具名映射在
   `EasyEfiPkg/Library/LvglLib/module.dsc.inc:14`。
@@ -266,14 +275,48 @@ SKIP = 被引文件本机不存在（`third_party` 未 fetch、`AGENTS.md` 不�
    grep -n "LvglPortLib.inf" EasyEfiPkg/EasyEfiPkg.dsc EasyEfiPkg/Library/LvglPortLib/module.dsc.inc
    bash scripts/build-one.sh EasyEfiPkg/Library/LvglPortLib/LvglPortLib.inf AARCH64; echo rc=$?
    ```
-1b. **`LV_USE_TINY_TTF` 在 AARCH64 下必挂（未拍板，属产品行为）。** 实证：
-   `stb_truetype_htcw.h:2959:17: error: '-mgeneral-regs-only' is incompatible with the use
-   of floating-point types`——`LvglLib` 是 BASE 模块，AARCH64/GCC 对它加 `CC_XIPFLAGS`，
-   任何 double 都编不过；服务器两条"GuiDemo 双架构通过"的记录，是 U7 把
-   `lv_conf.h` 的 `LV_USE_TINY_TTF` 改成 0（并私改 `lv_tiny_ttf.c` 三行）之后拿到的，
-   **这两处改动没有回传本机树**。取舍影响的是"运行时读 TTF 出中文"的能力
-   （`CjkFont.c` 的 ②/③ 层），关掉只剩 ① 烘焙位图 + ④ LVGL 自带 simsun，
-   所以不自行拍板；`build-one.sh` 的 BASE/AARCH64 提醒就是为这条留的。
+1b. **`LV_USE_TINY_TTF` 的 AARCH64 阻塞：根因是 GCC 工具链，不是 AARCH64。**（2026-12-03
+   构建机实证，取代本文旧记录）四条事实：
+   - 那个 flag 来自 `tools_def.template:594` 的
+     `DEFINE GCC_AARCH64_CC_XIPCOMMON = -mstrict-align -mgeneral-regs-only`，**只加给
+     `MODULE_TYPE = BASE`**。`LvglLib` 是 BASE ⇒ 中招；`LvglPortLib`/`LvglInputLib`/
+     `LvglFontCjkLib` 是 UEFI_DRIVER ⇒ 不吃（实测 `LvglMath.c` 的编译行里没有该 flag，
+     而它是全仓第一个在 UEFI 目标用 double 的文件——所以"double 在 AARCH64 编不过"
+     这个说法对移植层是**错的**，只对 LVGL 库成立）。
+   - 报的站点是 `stb_truetype_htcw.h` 的 **2193 / 2959 / 3013 / 3033 / 4095 / 4115 六处**，
+     不是旧记录写的单一 `:2959`；`float` 也触发，不只是 `double`。
+   - **`CLANGDWARF` 在 AARCH64 下根本不加这个 flag**（`tools_def.template:1299`：
+     `*_CLANGDWARF_AARCH64_CC_XIPFLAGS = -mstrict-align`）⇒ AARCH64 换 clang 即可保留
+     tiny_ttf。反方向的路是死的：gcc 16.2.1 **不认** `-mno-general-regs-only`
+     （实测 `unrecognized command-line option`），所以没法靠追加反向开关摘掉它。
+   - 旧记录说 U7 拿到的"GuiDemo 双架构通过"来自 `LV_USE_TINY_TTF=0` + 私改
+     `lv_tiny_ttf.c` 三行，**这两处没回传本机树**——本次核对：构建机上那棵
+     非 git 的 `~/EasyEFI` 里 `lv_conf.h` 至今是 `LV_USE_TINY_TTF 0`。
+
+   **另有一个与架构无关、旧记录完全没提的硬阻塞**：`lv_tiny_ttf.c` 用了裸 `memcpy`
+   （`:186`）和裸 `floor`（`:244/:280/:469/:473`）却没有 `#include <string.h>/<math.h>`，
+   而 EDK2 的 include 路径里没有 `math.h`（只有 `RedfishPkg/PrivateInclude/Crt/math.h`，
+   不在路径上）。三个组合实测都因此炸：X64/CLANGDWARF 5 条、AARCH64/GCC 混在 73 条里、
+   AARCH64/CLANGDWARF 5 条。**不能靠 `-Wno-error` 压**——隐式声明会按返回 `int` 编译，
+   `memcpy`/`floor` 直接错语义；`lv_conf.h` 现有的 `STBTT_*` 覆盖只盖到 stb，
+   没盖到 LVGL 自己这层。**可用解**（实测有效、且不动 third_party 镜像）：在
+   `EasyEfiPkg/Include/LvglTinyTtfCompat.h` 放 `#include <string.h>` +
+   `#define floor/ceil → __builtin_*`，由 `LvglLib.inf` 的 `[BuildOptions]` 用
+   `-include LvglTinyTtfCompat.h` 全局前置（走 `EasyEfiPkg/Include` 这条已在路径上的
+   目录；写成 workspace 相对路径不行——编译器从 Build 目录起跑，实测
+   `'EasyEfiPkg/.../TinyTtfCompat.h' file not found`）。按本文件既有纪律，这个改动要落进
+   **`scripts/gen-lvgl-sources.py`**（INF 是生成物，别手改 `LvglLib.inf`）。
+
+   **三条实测全绿的路径**（都到了"链接出 .efi、nm 无未定义符号"这一步）：
+
+   | 路径 | 配置 | GuiDemo.efi | 代价 |
+   |---|---|---|---|
+   | X64 | CLANGDWARF + `LV_USE_TINY_TTF=1` + compat | 552,960 B | 需要 compat 头 |
+   | AARCH64 | **GCC**（原生）+ `LV_USE_TINY_TTF=0` | 540,672 B（clang 同档） | ARM 侧失去运行时 TTF，中文只剩 ① 烘焙 / ④ simsun |
+   | AARCH64 | **CLANGDWARF** + `LV_USE_TINY_TTF=1` + compat | 链接通过 | 违反"ARM64 = 原生 gcc"的既有约定，且要确认整套 TUI 应用也换 clang 的后果 |
+
+   取舍仍是产品决定（拍板 3），但决定空间比旧记录宽：**"AARCH64 要矢量中文"和
+   "AARCH64 用原生 gcc"二者只能择一**，不是"AARCH64 一定没有矢量中文"。
 
 2. **构建日志里 `FVFREE` 的读法。** 它是 FV 的**剩余**字节数，不是需求字节数；有流把它当成
    "GuiDemo 需要 3.8 MB 所以放不下 3 MiB 区"，据此断言 GUI 进镜像会溢出。要判断 GuiDemo 装不装得下，
