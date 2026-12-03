@@ -270,7 +270,7 @@ bash scripts/killtest.sh && sudo bash scripts/qemu-gui-smoke.sh --arch aa64 --wo
    字体本体按 `.gitignore` 不入库。**剩下的唯一硬阻塞是 `lv_font_conv` 需要 node，本机与服务器都没有**
    → ① 烘焙层当前必然缺席（库靠 `__has_include` 照常编译），需要一次开发者侧 `npm i -g lv_font_conv@1.5.3`。
 2. **`LvglFontCjkLib` 未编译**：`CjkFont.c` 1576 行、契约 10 个入口已实现并与 `LvglFont.h` 签名对齐，
-   `LvglPortDisplayReady()` 依赖已核实真实存在（`Contract/LvglPort.h:110` + `LvglPort.c:260`），
+   `LvglPortDisplayReady()` 依赖已核实真实存在（`Contract/LvglPort.h:110` + `LvglPort.c:364`），
    但**一行都没编译过**。
 3. **遗留文件不参与编译**：同目录 `FontBindInternal.h` / `LvFsDriver.c` 是上一轮分层草稿（路线 A′，
    给 `lv_binfont`/`lv_img` 按路径读盘用），INF 已注明刻意不列、保留备查，见该库 `README.md`。

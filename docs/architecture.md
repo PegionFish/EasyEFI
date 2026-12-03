@@ -113,7 +113,7 @@ L0 契约层（不是编译单元，是边界本身）  EasyEfiPkg/Include/Contr
 |---|---|---|---|
 | GuiCoreLib | `Library/GuiCoreLib/GuiCoreLib.inf`（MODULE_TYPE=BASE） | `Contract/GuiView.h` | 宿主测试 `host.mk` + `tests/test_guiview.c` |
 | LvglPortLib | `Library/LvglPortLib/LvglPortLib.inf` | `Contract/LvglPort.h` | 内部头 `LvglPortInternal.h` 不外露 |
-| LvglInputLib | `Library/LvglInputLib/LvglInputLib.inf` | `Contract/LvglInput.h` | 依赖 LvglPortLib 的 display 守卫（`InputMouse.c:604`） |
+| LvglInputLib | `Library/LvglInputLib/LvglInputLib.inf` | `Contract/LvglInput.h` | 依赖 LvglPortLib 的 display 守卫（`InputMouse.c:770`） |
 | LvglFontCjkLib | `Library/LvglFontCjkLib/LvglFontCjkLib.inf` | `Contract/LvglFont.h` | **当前零消费者**（见 §6 D-6） |
 | LvglLib | `Library/LvglLib/LvglLib.inf`（311 个上游 .c 全列，无通配） | `Include/Library/LvglLib.h`（门面头） | 由 `scripts/gen-lvgl-sources.py` 生成 |
 | EfiCompatLib | `Library/EfiCompatLib/EfiCompatLib.inf` | `Contract/EfiMem.h` | UEFI 后端 `EfiMem.c:12-27` 带 16B 头 + canary |
@@ -173,8 +173,8 @@ lv_mem_monitor_core/lv_mem_test_core`（全集见 `AGENTS.md:88`，与 `LvglPort
 **逐条机器校验未做**（本机无编译器）。
 
 **R9 事件泵与 TPL 归属。** `LvglPortPoll()` 是全 GUI 唯一的事件泵（1ms `EVT_TIMER` + `gBS->WaitForEvent`，
-`LvglPortLib/LvglPort.c:141-189`），只能在 `TPL_APPLICATION` 调用（`Contract/LvglPort.h:34-35/66-67`）；纯 `Stall`
-轮询收不到任何键（S21 实机结论，`AGENTS.md:90`）。泵的通知级别是 `TPL_CALLBACK`（`LvglPort.c:145`），`TuiInputLib`
+`LvglPortLib/LvglPort.c:273-317`），只能在 `TPL_APPLICATION` 调用（`Contract/LvglPort.h:34-35/66-67`）；纯 `Stall`
+轮询收不到任何键（S21 实机结论，`AGENTS.md:90`）。泵的通知级别是 `TPL_CALLBACK`（`LvglPort.c:234`），`TuiInputLib`
 的兜底定时器同为 `TPL_CALLBACK`（`TuiInput.c:118`）。全仓**没有任何** `RaiseTPL/RestoreTPL/SetTpl` 调用点（实测）
 → "谁拥有 TPL" = 入口隐含的 `TPL_APPLICATION`，无人显式提升。**泵的实际行为未编译验证。**
 
@@ -204,7 +204,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 判降级则 `LvglInputDeinit() → LvglPortDeinit() → TuiInvalidate() → 走 TUI 主循环`。
 
 - 判据 API：`LvglPortInit()==EFI_SUCCESS && LvglPortDisplayReady()`（`docs/lvgl-gui-design.md:112`）。**实测缺口**：
-  `LvglPortDisplayReady()` 至今没有应用调用点，现有调用全在库内部当前置守卫（`InputMouse.c:604`、`CjkFont.c:1309/1498`）。
+  `LvglPortDisplayReady()` 至今没有应用调用点，现有调用全在库内部当前置守卫（`InputMouse.c:770`、`CjkFont.c:1481/1670`）。
 - `GuiDemo` 的"降级"其实是**退出**：`UefiMain.c:476-485` 打印 "graphics unavailable, staying in text mode" 后
   `LogShutdown()` + `return EFI_SUCCESS`，不进 TUI 菜单（GuiDemo.inf 不链 TuiScreenLib/TuiInputLib）→ 与裁定的
   "保留可回退"之间还差一条真实回退路径（§6 D-4）。
@@ -354,7 +354,7 @@ GUI 阈值现状全是编译期宏：`GuiView.h:329` `GUI_TYPEAHEAD_TIMEOUT_MS 1
 | D-1 | ~~契约注释引用**不存在的** API `LvglPortTickMs()`~~ **已修（42da75f）** | `Contract/GuiView.h:160-161` 现写明用 `LvglTickGetMs`（`Contract/LvglPort.h:100`、`LvglPortLib/TickTimer.c:129`），并把"本仓从未导出过 LvglPortTickMs"作为警示留在注释里；`docs/lvgl-gui-design.md:241`、`docs/gui-verification.md:516` 两处同源口径已跟改 | 已消除 | 完成 |
 | D-2 | 事件循环归属不一致：3 个应用在 glue，Editor 在 core | `LauncherGlue.c:643`、`FileManagerGlue.c:268`、`GuiDemo/UefiMain.c:580` vs `EditorCore.h:36`（`EdRun`） | 维护 | 4 |
 | D-3 | "core 只依赖 Ops 表"与现实不符：Editor 无 Ops 表，其余 core 也直调契约函数 | `EditorCore.h:4-6`、`LauncherCore.c`（45 处 `Tui*` 调用）、`LauncherCore.h:84` | 维护（规则文本需改写，不是代码改） | 3 |
-| D-4 | GUI→TUI 回退路径**未实现**：`LvglPortDisplayReady()` 无应用调用点；GuiDemo 失败即退出 | `Contract/LvglPort.h:102-110`；`GuiDemo/UefiMain.c:476-485`；调用点仅 `InputMouse.c:604`、`CjkFont.c:1309/1498` | 阻断（裁定 1 的落空面） | 2 |
+| D-4 | GUI→TUI 回退路径**未实现**：`LvglPortDisplayReady()` 无应用调用点；GuiDemo 失败即退出 | `Contract/LvglPort.h:102-110`；`GuiDemo/UefiMain.c:476-485`；调用点仅 `InputMouse.c:770`、`CjkFont.c:1481/1670` | 阻断（裁定 1 的落空面） | 2 |
 | D-5 | GUI 阈值未走 PCD，DEC 无 GUI token | `EasyEfiPkg.dec:11-15`（仅 4 个 TUI 时代 token）、`GuiView.h:312`、`LvglFont.h:48-59`、`LvglPortLib.inf` 注释 | 隐性 | 5 |
 | D-6 | 中文可显示性目前只由 LVGL 自带的 `lv_font_simsun_16_cjk` 撑着：`LvglFontCjkLib` **零消费者**（两个应用的 INF 里只有注释，接线是刻意留的两行开关） | `Application/GuiDemo/GuiDemo.inf:46-49`（`# LvglFontCjkLib` + `-DGUI_DEMO_WITH_CJK_FONT`）、`Application/GuiMini/GuiMini.inf:6-10`（依赖策略：Mini 刻意不链，好让四层基座能单独定论）、`EasyEfiPkg.dsc:67` 只有映射 | 阻断（链路空转），但属**已知且刻意的解耦**，不是漏接——打开只需两行 | 2 |
 | D-7 | `EASYEFI_RAN` 只由 Launcher/Editor 置位 | `LauncherGlue.c:608/636/672`、`EditorGlue.c:204`；FM/GuiDemo 无 | 隐性（兼容布局架构探测误判） | 4 |
