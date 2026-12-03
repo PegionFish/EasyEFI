@@ -514,7 +514,7 @@ TEST (t22_7_long_menu_hit_after_scroll) {
   /* 末行下方的行间隙仍不命中（滚动不能把间隙算成最后一行） */
   ASSERT_EQ (GuiViewMenuHitTest (V, VP1280_X, (INT32)(VP1280_Y + 10 * 56 + 48), &Row), EFI_NOT_FOUND);
   ASSERT_OK (GuiViewMenuSelect (V, 30));               /* 中部选中：最小滚动 */
-  ASSERT_EQ (V->List.TopRow, 20);
+  ASSERT_EQ (V->List.TopRow, 30);                      /* 上越界→贴顶（GuiView.h:134），不是底行对齐 */
   GuiViewMenuFree (V);
 
   /* 4K + 24px 档：可见行数变多，同一索引的屏幕坐标随之改变 */
@@ -608,8 +608,8 @@ TEST (t22_8_path_helpers) {
   }
   {
     CHAR16 B[GUI_VIEW_STATUS_CHARS];
-    ASSERT_OK (GuiViewBreadcrumb (Z ("fs1: TOOLKIT (NTFS)"), U16 ("EFI\\Apps"), B, GUI_VIEW_STATUS_CHARS));
-    ASSERT_TRUE (IsU16 (B, "fs1: TOOLKIT (NTFS) / EFI / Apps"));
+    ASSERT_OK (GuiViewBreadcrumb (Z ("fs1: TOOLKIT (NTFS)"), U16 ("/EFI/Apps"), B, GUI_VIEW_STATUS_CHARS));  /* Path 须已是 Normalize 形态 */
+    ASSERT_TRUE (IsU16 (B, "fs1: TOOLKIT (NTFS) / EFI / Apps"));                 /* 反斜杠分段归 Normalize，不归 Breadcrumb */
     ASSERT_OK (GuiViewBreadcrumb (NULL, U16 ("/"), B, GUI_VIEW_STATUS_CHARS));
     ASSERT_TRUE (IsU16 (B, "/"));
     ASSERT_EQ (GuiViewBreadcrumb (NULL, U16 ("/a"), NULL, 8), EFI_INVALID_PARAMETER);
