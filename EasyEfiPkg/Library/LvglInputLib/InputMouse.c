@@ -268,8 +268,8 @@ MouseReadCb (
     Status = mAbs->GetState (mAbs, &State);
     if (!EFI_ERROR (Status)) {
       GotState = TRUE;
-      MinX = mAbs->Mode->AbsoluteMinimumX;
-      MinY = mAbs->Mode->AbsoluteMinimumY;
+      MinX = mAbs->Mode->AbsoluteMinX;
+      MinY = mAbs->Mode->AbsoluteMinY;
 
       if (mAbs->Mode->AbsoluteMaxX >= MinX) {
         RangeX = mAbs->Mode->AbsoluteMaxX - MinX + 1;
@@ -573,7 +573,6 @@ MouseInit (
   VOID
   )
 {
-  EFI_STATUS                    Status;
   EFI_ABSOLUTE_POINTER_PROTOCOL *AbsCandidate;
   EFI_SIMPLE_POINTER_PROTOCOL   *SimpleCandidate;
   POINTER_SOURCE                AbsSource;
