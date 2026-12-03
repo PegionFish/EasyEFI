@@ -1969,6 +1969,7 @@ VOID GuiViewCapacityText (UINT64 Total, UINT64 Free, CHAR16 *Out, UINTN Cap) {
 STATIC VOID FmFillRow (GUI_FM_ROW *R, CONST FS_ENTRY *E, CONST CHAR16 *Dir) {
   UINTN CapP = sizeof (R->RelPath) / sizeof (R->RelPath[0]);
   UINTN CapS = sizeof (R->Sub) / sizeof (R->Sub[0]);
+  CHAR16 Time[GUI_VIEW_SMALL_CHARS];
   R->IsDir = E->IsDir;
   R->Size  = E->IsDir ? 0 : E->Size;              /* 目录无大小语义：排序键取 0 */
   R->Mtime = E->Mtime;
@@ -1981,7 +1982,10 @@ STATIC VOID FmFillRow (GUI_FM_ROW *R, CONST FS_ENTRY *E, CONST CHAR16 *Dir) {
     GuiViewFormatSize (E->Size, R->Sub, CapS);
   }
   CatZh (R->Sub, CapS, kSep);
-  GuiViewFormatMtime (E->Mtime, R->Sub, CapS);
+  /* FormatMtime 是 setter（GuiView.h:530 的 OUT 语义，进函数先 Out[0]=0），
+     直接给它 R->Sub 会把刚写好的"目录"/大小连 kSep 一起抹掉。 */
+  GuiViewFormatMtime (E->Mtime, Time, sizeof (Time) / sizeof (Time[0]));
+  U16Cat (R->Sub, CapS, Time);
   R->CanExec = (BOOLEAN)(!E->IsDir &&
                          (U16ExtIs (E->Name, "efi") || U16ExtIs (E->Name, "nsh")));
   R->CanEdit = (BOOLEAN)(!E->IsDir &&
