@@ -373,8 +373,17 @@
   # Each entry stays on ONE line: no line continuation, so the INF parses the
   # same way on every BaseTools revision.
   #
-  GCC:*_*_*_CC_FLAGS = -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-stringop-overflow -Wno-error
-  CLANGDWARF:*_*_*_CC_FLAGS = -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unknown-warning-option -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-error
+  # -include LvglTinyTtfCompat.h supplies the memcpy/floor declarations that
+  # lv_tiny_ttf.c assumes come from <string.h>/<math.h>. EDK2 puts no <math.h>
+  # on the include path, so without it the mirror fails to compile on every
+  # tool chain (2026-12-03: X64+CLANGDWARF, AARCH64+GCC, AARCH64+CLANGDWARF).
+  # Silencing the warning is wrong, not just lazy: an implicit declaration
+  # compiles as returning int. The name resolves through the package [Includes]
+  # path -- a workspace-relative path fails because the compiler runs from the
+  # Build directory, not from WORKSPACE.
+  #
+  GCC:*_*_*_CC_FLAGS = -include LvglTinyTtfCompat.h -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-stringop-overflow -Wno-error
+  CLANGDWARF:*_*_*_CC_FLAGS = -include LvglTinyTtfCompat.h -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unknown-warning-option -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-error
 
   #
   # LVGL has no C++ component enabled in lv_conf.h (thorvg/rlottie off), so no
