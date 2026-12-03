@@ -121,3 +121,44 @@ perl tools/keybar-length.pl <GuiView.c> 288                    # 换 CAP 看会�
 实际不会：`Z_NAV = GUI_FZ_BASE_MASK`（`GuiView.c:489`）= LIST|HEADER|TOOLBAR，**含 LIST 位**，
 而 `KeyShownInBar` 判的是 `Zones & Z_LIST`（`GuiView.c:703`）⇒ Z_NAV 的行照旧进条。被挡的只有
 `Z_DLG`（Y/N）。所以那条断言与实现一致，**不要"顺手修测试"**。
+
+## 6. 2026-12-03 上机复跑：5 红 → 2 红（⑤ 的定责要改，是实现缺陷）
+
+构建机原生 `make -f host.mk test`（gcc 16.2.1 + ASan/UBSan，先 `rm -f tests/run-tests*`）
+**首跑 26 tests / 5 failed**，五条现象与 §1 逐字吻合（② 实测 15、③ 实测 30、
+① 返回 `0x8000000000000005` = `EFI_BUFFER_TOO_SMALL`）。§1 的定责口径由此从
+"读码推断"升级为"实跑确认"，只有一处要改：
+
+**⑤ 不是"未定"，是实现缺陷。** 按 §1 建议在 `t22_10_*` 里加了 dump，`Rows[].Sub` 实测：
+
+| 行 | Name | Sub 实测 | 期望 |
+|---|---|---|---|
+| 0 | `EFI` | `----------` | 含 `目录` |
+| 1 | `BOOTX64.EFI` | `2025-11-24 16:00` | 含 `968.0 KiB` |
+| 2 | `fpt.nsh` | `----------` | `----------`（本来就过） |
+| 3 | `launcher.json` | `2023-11-14 22:13` | — |
+
+§1 给的两个候选**都不成立**：(a) 行序——紧邻的 `:696-698` 行序断言本来就过，
+`Rows[0]` 确实是目录；(b) fixture 数值——`2025-11-24` 与 `----------` 都如实出现，
+缺的是**大小/"目录" 连 `kSep` 整段**。真因：`GuiViewFormatMtime` 是 setter
+（`GuiView.h:530` 的 `OUT` 语义，进函数先 `Out[0] = 0`，见 `GuiView.c:1929`），
+`FmFillRow` 却按 appender 调它 ⇒ 第三步把前两步写的字整体抹掉。修法在调用点
+（`GuiView.c:1985-1988`：先格式化进 `Time[]` 再 `U16Cat`），**不动契约**——
+`GuiViewFormatMtime` 的其它调用者全在 tests 里按 setter 语义使用，改函数反而扩大影响面。
+⇒ §1 那句"代码侧看不出缺口"是错的，本文按实跑更正。
+
+**① 的断言行号要改**：真身是 `test_guiview.c:1980`（`GuiViewKeysList`）。§1 写的
+`:1955` 与 `:2041` 那两行**确实各有内容、也确实是 `GuiViewKeyBarBuild`**，只是它们是
+`GuiViewKeysMenu` 的那两条、而且是通过的——引用门只判"行非空"，这一条是
+`docs/build-recipe.md` 限制 ② 的又一个实例（门绿 ≠ 引用对）。
+
+**收尾状态 26 tests / 2 failed**，剩下两条恰好就是 HANDOFF §0.95 第 3 步要拍板的两条，
+本轮刻意不动：
+
+| 红 | 断言 | 等的拍板 |
+|---|---|---|
+| ② | `:259 ASSERT_EQ (L.TopRow, 6)` 实测 15 | 拍板 1：PgDn 是"整页翻视口"还是"选中跳页 + 最小滚动" |
+| ① | `:1980 ... (GuiViewKeysList, …, 256)` = `EFI_BUFFER_TOO_SMALL` | 拍板 2：`GUI_VIEW_STATUS_CHARS` 256→288（§5 已算出 List 全上屏要 268） |
+
+③④ 按 §1 判定只改测试期望、`GuiView.c` 与契约一字未动，且刻意保持
+`test_guiview.c` **2147 行不变**（行内替换），避免再打废一批对 `:709/:710/:1980` 的引用。
