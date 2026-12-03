@@ -63,7 +63,7 @@
 /* FM 行数量级可达数千（U 盘根目录/固件包目录），故相对路径单独取小容量，
    控制每行字节数（All + Rows 两份快照）。 */
 #define GUI_VIEW_REL_CHARS    192
-#define GUI_VIEW_STATUS_CHARS 256
+#define GUI_VIEW_STATUS_CHARS 288   /* 键位表最长得 268（List），256 会整条丢掉 Ctrl+Q 退出 */
 #define GUI_VIEW_SMALL_CHARS   48
 #define GUI_VIEW_CRUMB_MAX     16
 #define GUI_VIEW_CRUMB_CHARS   48
@@ -137,7 +137,7 @@ VOID GuiViewScrollTo (IN OUT GUI_LIST_VIEW *L, UINTN Row);
 /** 相对滚动 Delta 行（钳制到 [0, TotalRows-VisibleRows]，尾部不露白）。 */
 VOID GuiViewScrollBy (IN OUT GUI_LIST_VIEW *L, INTN Delta);
 
-/** 按整页滚动（Dir>0 下页）：选中同步到本页首/末行。 */
+/** 整页翻页：视口移动整整 VisibleRows 行（两端钳制）；选中落在新视口首行，两向同规则。 */
 VOID GuiViewPageBy (IN OUT GUI_LIST_VIEW *L, INTN Dir, IN OUT UINTN *Selected);
 
 /* =======================================================================
@@ -725,12 +725,12 @@ EFI_STATUS GuiViewDegradedText (CONST CHAR16 *Reason, OUT CHAR16 *Out, UINTN Cap
       调用点。不给 Breadcrumb 加一次内部 Normalize 是有意的：它每帧被调，且这种分工
       与 GuiViewPathSplitVolume 单独扛卷锚点是同一个写法。
 
-   4) GuiViewPageBy 的口径**未决**（宿主回归②）：上文那句"选中同步到本页首/末行"是
-      契约原文，实现却是"Selected += VisibleRows，再交给 GuiViewScrollTo 做最小滚动"
-      —— 选中若已落在新视口内，视口根本不动。契约/实现/用例三方互斥，且用例期望的
-      "底行对齐"与 GuiViewScrollTo 自己写的"上越界→贴顶"也打架（同一条已被通过的用例
-      钉着）。PgDn 手感是用户可见行为，拍板后要把契约、GuiView.c、用例**三处一起**改；
-      在此之前不要按"同步到本页首/末行"的字面去实现，也不要按用例的 6 去改实现。
+   4) GuiViewPageBy 的口径**已拍板（2026-12-04）：整页翻页**。视口走整整
+      VisibleRows 行（两端由 GuiViewScrollBy 钳制），选中落在新视口首行，
+      上页下页同一条规则；不再复用 GuiViewScrollTo 的最小滚动——那正是
+      "选中跳、画面不跳"这条红的根因。契约 :140、GuiView.c 的 GuiViewPageBy、
+      用例 t22_4 已同批改齐（本文件行数不变，:140 那句是就地改写）。
+      已知手感残留：翻到底后连按 PgDn，选中停在末屏首行，末行要用方向键。
    ======================================================================= */
 
 #endif /* GUI_VIEW_H */

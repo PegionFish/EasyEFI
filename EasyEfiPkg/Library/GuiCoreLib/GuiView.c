@@ -423,18 +423,18 @@ VOID GuiViewScrollBy (GUI_LIST_VIEW *L, INTN Delta) {
 }
 
 VOID GuiViewPageBy (GUI_LIST_VIEW *L, INTN Dir, UINTN *Selected) {
-  UINTN Step, MaxSel;
-  if (L == NULL || Selected == NULL || L->M.VisibleRows == 0 || L->TotalRows == 0) {
+  UINTN Step;
+  if (L == NULL || Selected == NULL || L->M.VisibleRows == 0
+      || L->TotalRows == 0 || Dir == 0) {
     return;
   }
-  Step   = L->M.VisibleRows;
-  MaxSel = L->TotalRows - 1;
-  if (Dir > 0) {
-    *Selected = (MaxSel - *Selected >= Step) ? *Selected + Step : MaxSel;
-  } else if (Dir < 0) {
-    *Selected = (*Selected > Step) ? *Selected - Step : 0;
-  }
-  GuiViewScrollTo (L, *Selected);
+  /* 整页翻页（2026-12-04 拍板）：视口走整整 VisibleRows 行，两端由
+     GuiViewScrollBy 钳制；选中落在新视口首行，两个方向同一条规则。
+     刻意不再走 GuiViewScrollTo——它是"最小滚动"，一旦选中已落在新页内
+     视口就原地不动，翻页退化成"选中跳、画面不跳"，正是那条红的根因。 */
+  Step = L->M.VisibleRows;
+  GuiViewScrollBy (L, (Dir > 0) ? (INTN)Step : -(INTN)Step);
+  *Selected = L->TopRow;
 }
 
 /* =======================================================================

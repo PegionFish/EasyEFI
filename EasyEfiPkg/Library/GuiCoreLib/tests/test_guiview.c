@@ -255,19 +255,19 @@ TEST (t22_4_scroll_and_page) {
   /* 分页：整页跳 + 同步滚动；两端钳制 */
   Sel = 5;
   GuiViewPageBy (&L, 1, &Sel);
-  ASSERT_EQ (Sel, 16);
-  ASSERT_EQ (L.TopRow, 6);
+  ASSERT_EQ (Sel, 26);                           /* 整页翻页：视口 15→26，选中落新页首行 */
+  ASSERT_EQ (L.TopRow, 26);
   GuiViewPageBy (&L, 1, &Sel);
   GuiViewPageBy (&L, 1, &Sel);
-  ASSERT_EQ (Sel, 38);
+  ASSERT_EQ (Sel, 48);                           /* 15→26→37→48（LastTop=49，还没到底） */
   GuiViewPageBy (&L, -1, &Sel);
-  ASSERT_EQ (Sel, 27);
+  ASSERT_EQ (Sel, 37);                           /* 上页同规则：落新页首行，不是"回到 5" */
   GuiViewPageBy (&L, -1, &Sel);
-  ASSERT_EQ (Sel, 16);
   GuiViewPageBy (&L, -1, &Sel);
-  ASSERT_EQ (Sel, 5);
   GuiViewPageBy (&L, -1, &Sel);
-  ASSERT_EQ (Sel, 0);
+  ASSERT_EQ (Sel, 4);                            /* 48→37→26→15→4 */
+  GuiViewPageBy (&L, -1, &Sel);
+  ASSERT_EQ (Sel, 0);                            /* 触顶钳制：4-11 → 0 */
   ASSERT_EQ (L.TopRow, 0);
 }
 
@@ -1952,7 +1952,7 @@ TEST (t23_11_keybar_single_source) {
   UINTN           L;
 
   /* 菜单表 → 键位条：常见键与中文说明都在，括号补充语不进条 */
-  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysMenu, GuiViewKeysMenuCount, Bar, 256));
+  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysMenu, GuiViewKeysMenuCount, Bar, GUI_VIEW_STATUS_CHARS));
   ASSERT_TRUE (Has (Bar, "Enter"));
   ASSERT_TRUE (Has (Bar, "Esc"));
   ASSERT_TRUE (Has (Bar, "Tab"));
@@ -1977,7 +1977,7 @@ TEST (t23_11_keybar_single_source) {
   /* 列表表：排序 / 过滤 / 退格 / 重扫 都要能在条上看得到（纯键盘才找得到）。
      注意 250/256 单元 —— 这张表已经快把 KeyBar 字段撑满，再加键就得加宽字段
      或让 glue 分两行画（换页/滚动条式），不能再靠截断蒙过去。 */
-  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysList, GuiViewKeysListCount, Bar, 256));
+  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysList, GuiViewKeysListCount, Bar, GUI_VIEW_STATUS_CHARS));
   ASSERT_TRUE (Has (Bar, "Backspace"));
   ASSERT_TRUE (Has (Bar, "翻转升序"));
   ASSERT_TRUE (Has (Bar, "循环排序键"));
@@ -1986,7 +1986,7 @@ TEST (t23_11_keybar_single_source) {
   ASSERT_FALSE (Has (Bar, "确认高危操作"));
 
   /* 编辑表：四向键共用文案 → 只出现一次 */
-  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysEditor, GuiViewKeysEditorCount, Bar, 256));
+  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysEditor, GuiViewKeysEditorCount, Bar, GUI_VIEW_STATUS_CHARS));
   ASSERT_EQ (CountSub (Bar, "方向键"), 1);
   ASSERT_TRUE (Has (Bar, "移动光标"));
   ASSERT_FALSE (Has (Bar, "视口跟随"));
@@ -1997,9 +1997,9 @@ TEST (t23_11_keybar_single_source) {
   ASSERT_FALSE (Has (Bar, "确认高危操作"));                     /* 编辑表本就没有 Y/N 行 */
 
   /* 边界：NULL 表 / 0 行 = 空条（不是错误）；Cap=0 与 Out=NULL 报参数错 */
-  ASSERT_OK (GuiViewKeyBarBuild (NULL, 0, Bar, 256));
+  ASSERT_OK (GuiViewKeyBarBuild (NULL, 0, Bar, GUI_VIEW_STATUS_CHARS));
   ASSERT_EQ (Bar[0], 0);
-  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysMenu, 0, Bar, 256));
+  ASSERT_OK (GuiViewKeyBarBuild (GuiViewKeysMenu, 0, Bar, GUI_VIEW_STATUS_CHARS));
   ASSERT_EQ (Bar[0], 0);
   ASSERT_EQ (GuiViewKeyBarBuild (GuiViewKeysMenu, 1, Bar, 0), EFI_INVALID_PARAMETER);
   ASSERT_EQ (GuiViewKeyBarBuild (GuiViewKeysMenu, 1, NULL, 16), EFI_INVALID_PARAMETER);
