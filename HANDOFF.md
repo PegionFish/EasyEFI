@@ -71,7 +71,7 @@ EasyEFI = 双架构 UEFI 工具箱镜像（x64 + ARM64）：
 cd /d/EasyEFI
 bash tools/check-citations.sh --all-md --strict --quiet; echo "rc=$?"   # 期望 rc=0（本轮收尾 0 WARN / 0 FAIL / 7 个文件 SKIP；PASS 数随引用多少浮动）
 bash tools/check-secrets.sh --quiet; echo "rc=$?"                       # 期望 0；自检：bash tools/check-secrets.sh --self-test
-perl tools/keybar-length.pl                                             # ① 号红的量级（默认 CAP=256，可传 288 对比）
+perl tools/keybar-length.pl                                             # ① 的量级；CAP 自动读契约头（现 288 ⇒ 三表零截断），传 256 可复现旧溢出
 git status --porcelain | grep -v '^ M'                                  # 期望空：出现 ?? 就是临时文件没清；` M` 的应当只有 DSC + 8 个权限位假变更
 ```
 
@@ -84,14 +84,27 @@ git status --porcelain | grep -v '^ M'                                  # 期望
 `docs/build-recipe.md` 的「S22 图形栈构建接线」与「待裁决」第 1 条（已结案为**待上机**）→ `docs/architecture.md`
 的债表 D-1…D-24（本轮新增 D-21 `LV_` 前缀、D-22 内网地址出库、D-23 宿主红、D-24 行号引用）。
 
-### 第 2 步 · 先确认手上有没有 edk2 工具链（能做的事完全不同）
+### 第 2 步 · 工具链：本机仍没有，但构建机已经跑通了（照这段做，别再自己摸）
 
-- **没有 cc/make**（= 本机现状，别指望绕过）：只能做契约、文档、引用体检、静态量测脚本、验收矩阵、用例文案。
-  本轮 5 条宿主红因此**只定责不修**——修了也无法证明。任何时候都不许写"编译通过 / 测试全绿 / 能跑"。
-- **有 edk2 工具链**：`bash scripts/build-one.sh <模块.inf> X64`（再 AARCH64）自下而上串行编：LvglLib →
-  LvglPortLib → LvglInputLib → LvglFontCjkLib → GuiCoreLib → GuiDemo → GuiMini；然后 `make -f host.mk test`
-  复跑那 5 条红（改代码前先读 triage §5，别顺手"修测试"）；**最后**才单独一个 commit 接 DSC。
-  GuiMini 同规则：先手工编过才进，编不过就不进。edk2 build 严禁多流并发（会产生假错）。
+- **本机（Windows）**：无 cc/make/node，`python3` 是 WindowsApps 占位。能做的只有 `bash -n`、
+  `perl` 静态量测、三门、契约与文档。**任何时候不许写"编译通过 / 测试全绿"**——但这句话现在
+  只约束本机，下面的构建机实证除外。
+- **构建机可用且已建立工作树**：经 `.psacowork/sshx.cmd`（askpass 包装）登录，工作树在
+  **`~/es22`**（由 `git bundle` 同步，与仓库 HEAD 逐提交一致；`third_party/lvgl` 是**真实副本**，
+  不是软链——软链会让 `LV_CONF_PATH=../../../…` 穿透到被链目录的兄弟树，读到错的 `lv_conf.h`）。
+  `~/EasyEFI` 那份是废弃陈旧副本（已放 `README.NOT-SOURCE.md`，且它的 `lv_conf.h` 私改已还原），
+  **不要拿它当事实来源**，但它压着 18 GB 的 `Build/` 与三个 `.img`，删前要人确认。
+- **单模块**：`bash scripts/build-one.sh <inf> <X64|AARCH64> [toolchain]`，串行。注意
+  `LvglPortLib`/`LvglInputLib`/`LvglFontCjkLib` 的碎片只有 `[LibraryClasses]`，**`-m` 单编必 die**；
+  验证它们要走上层 `GuiDemo`/`GuiMini`，让 edk2 把库当依赖拉进来（顺带也就验到了链接）。
+- **全量平台构建**（= 接了 DSC 之后 `integrate.sh` 真正会跑的东西）：先 export
+  `WORKSPACE/PACKAGES_PATH/EDK_TOOLS_PATH/CONF_PATH` 再 `source edksetup.sh`（顺序反了会
+  `build: command not found`），然后 `build -p EasyEfiPkg/EasyEfiPkg.dsc -a AARCH64 -t CLANGDWARF -b RELEASE -j 16`。
+- **两个测量口径坑（本轮踩过）**：① `nm -u OUTPUT/*.efi` 只会得到 "no symbols"（GenFw 剥了符号表），
+  要证明"无未定义符号"得看 **`DEBUG/*.dll`**；② `pgrep -f 'build -p EasyEfiPkg'` 会自匹配当前
+  命令行，得出假的 "RUNNING"（`scripts/killtest.sh` 用短模式就是为这个）。
+- **宿主单测**：`( cd EasyEfiPkg/Library/GuiCoreLib && rm -f tests/run-tests* && make -f host.mk test )`
+  —— 现在应当是 **26 tests / 0 failed**；若又变红，先读 `docs/guicore-host-test-triage.md` §6，别顺手改测试。
 
 ### 第 3 步 · 这 4 件事等用户拍板（没拍板就改代码 = 越权）
 
@@ -100,7 +113,7 @@ git status --porcelain | grep -v '^ M'                                  # 期望
 | 1 | PgDn 语义三方不一致：契约 `GuiView.h:140`、实现、用例各说一套 | **已拍板并落地（`9fac836`）**：整页翻页——视口走整整 `VisibleRows` 行、两端钳制，选中落在新视口首行（两向同规则）；契约/实现/用例三处同批改齐 |
 | 2 | 键位条装不下时：整条丢弃 + `EFI_BUFFER_TOO_SMALL` 被上层 `(VOID)` 吞掉 | **已拍板并落地（`9fac836`）**：`GUI_VIEW_STATUS_CHARS` 256→**288**（"现代 64 位机器没理由用不起"）；用例里 5 处硬编码 `256` 一并改成宏，否则抬容量不生效 |
 | 3 | AARCH64 要不要 `LV_USE_TINY_TTF=1` | **已拍板：换 clang 保矢量中文**。实测 AARCH64+CLANGDWARF 下 `-mgeneral-regs-only` 根本不出现（那是 GCC 的 `CC_XIPCOMMON`），GuiDemo/GuiMini/Launcher/FileManager/Editor 全链 rc=0；用户另表示 x86 也可统一 clang 以简化依赖链（x86 本来就是 CLANGDWARF，真正待定的是**要不要把平台默认与 `integrate.sh` 的 tcdir 映射一起换**） |
-| 4 | DSC 接线与 GuiDemo/GuiMini 进镜像的时机 | **待解释后再动**（用户："需要详细 explain"）。前置条件（双架构真编过）本轮已满足，尚未接的那一笔是 `EasyEfiPkg/EasyEfiPkg.dsc` 的 6 行 `!include` + GuiMini 第 7 行 |
+| 4 | DSC 接线与 GuiDemo/GuiMini 进镜像的时机 | **已解释并实测（2026-12-04），未实施——因为它和 leader 文件耦合**。那 6 行 `!include` 唯一的行为差别是让 `build -p EasyEfiPkg.dsc`（= `integrate.sh` 跑的那条）开始编 GUI 栈；`-m` 单模块不受影响。实测：**AARCH64+CLANGDWARF 全量清空重建 = `- Done -`、0 error、29 s**（GuiDemo 540,672 B / Launcher 86,016 / FM 53,248 / Editor 45,056）；**AARCH64+GCC 全量 = rc=1**，死在 `LvglLib` 的 `-mgeneral-regs-only`。而 `scripts/integrate.sh:18` 的 `tcdir()` 把 AARCH64 写死成 `RELEASE_GCC` ⇒ **只接 DSC 不改 tcdir() 会让镜像构建当场红**；更阴的是 `efi()` 找不到产物时 `echo ""` 返回空串、调用方静默跳过，可能"构建成功但镜像少装东西"。建议顺序：改 `tcdir()`（需授权）→ `NO_DOCKER=1 bash scripts/integrate.sh` 出真镜像 → QEMU 冒烟 → 最后单独一笔接 DSC。GuiMini 只差顶层第 7 行（碎片已含 `[Components]`，实测补一行即编过）；是否进镜像仍由 `integrate.sh`+`boot/startup.nsh` 决定，两处本轮未动。容量不是问题：应用是拷进 FAT ESP（64 MiB，现约 1.4 MiB），全量日志里没有 FV 空间输出——"3.8 MB 装不下"是把 `FVFREE` 读反了 |
 
 ### 红线（不可协商，任何 Session 都有效）
 
@@ -178,6 +191,23 @@ U+26D4 U+26E9 U+26F3 U+26F5 U+270D U+2714 U+2715 U+2716 U+2717 U+2718 U+2764 U+2
 另外 `docs/font-cjk-budget.md` §7 的 runbook 写的字文件名是 `NotoSansSC-Regular.otf`，
 实际 pin 的是 `NotoSansCJKsc-Regular.otf`（16,437,364 B / sha `2c76254f6fc3…`，已上传构建机核对一致）。
 
+**顺手结掉的一条一级债**：D-15（"X64 走 CLANGDWARF 时 `-DUEFI_BUILD` 是否生效无法本机核实"）
+已用构建机日志证实生效（`Conf/tools_def.txt:1135` 的 `*_CLANGDWARF_*_*_FAMILY = GCC` +
+X64 编译行实测带 `-DUEFI_BUILD`）⇒ 那 28 个只写 `GCC:` 行的 INF **不需要**批量补行。
+详见 `docs/architecture.md` D-15。
+
+**下一手（按价值排序，均未动）**
+
+1. 拍板 4 那串（改 `tcdir()` → 出真镜像 → QEMU → 接 DSC），需要用户授权动 leader 文件。
+2. 烘焙那 24 个码位的处理方式（倾向：给 `gen-cjk-font.sh` 加"按字体覆盖过滤"并记录丢弃项）。
+3. **S19 那条线的镜像对不上**：构建机 `~/EasyEFI/easyefi-integrated.img` 是
+   `3ed247c3…`（12-01 构建），而 §5 要求刷的是 `2aed1d10…`（11-27 在 macOS 侧产出）。
+   刷盘脚本的硬校验会直接拒绝，先确认要哪一份再刷。
+4. 本机 `refs/backup/pre-scrub-main` 已删、旧 tip 已 gc；构建机上留有 `~/es22`（工作树，含
+   Build/ 产物）、`~/lvfc`（离线 lv_font_conv）、`~/chain.sh`（串行构建 runner）、`~/logs/`。
+   `~/es22` 的工作树是**脏的**（我 scp 进去的实验文件 + 那 6 行 DSC），不要拿它的
+   `git status` 当仓库状态读。
+
 ---
 
 ### 本机环境事实（省得重新试错）
@@ -209,6 +239,14 @@ LF→CRLF 的 warning 是 autocrlf 的正常噪音，不是改动。
 ### 尚未验证 / 未完成
 
 - **U 盘仍是旧镜像**（SHA 1c64c4ab…，无以上修复）→ 必须重刷（§5）。
+  **但 §5 这一节整体已经过时，先核对再动手**：构建机 `~/EasyEFI/easyefi-integrated.img` 实测
+  **402,653,184 B（≈384 MiB，SHA `3ed247c3…`）**，是 12-01 按新模板（两个 EFI 分区各 64 MiB、
+  总模板 384 MiB）产的；而 §5/§8 描述的是 11-27 的 **4 GiB** 镜像 `2aed1d10…`。所以 §5 的
+  `last usable sector is 61439966` 断言、§0 表格与 §6.4 的"镜像固定 4 GiB / P3 只有 3 GiB"
+  都与现行模板不符——`check-citations.sh` 只验行号有效性，验不出这种**跨节口径过期**。
+  另外 AGENTS.md 已把主力刷盘路径改为 Windows 侧 `.psacowork/flash-usb-win.ps1`（盘身份硬校验 +
+  从镜像 GPT 现读布局 + P3 在线扩到盘尾 + 分区级 SHA 比对），§5 的 macOS 流程只在 macOS 适用
+  且**不扩 P3**。
 - 实机 4K 字体与按键流畅度未复验（需用户在新镜像上测）。
 - Editor 菜单项、FM 内 F4 打开文件未在 QEMU 专门验证。
 - **ARM PC 上 startup.nsh 没有自动执行**（用户进 Shell 后手动启动 EasyEFI 可用）——根因未查清，见 §6。

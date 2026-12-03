@@ -21,14 +21,31 @@ use strict; use warnings; use utf8;
 binmode(STDOUT, ':encoding(UTF-8)');
 
 my $src = shift // 'EasyEfiPkg/Library/GuiCoreLib/GuiView.c';
-my $cap = 256;
+
+# 容量与 SMALL 一律从契约头读，脚本里不再钉字面量：GUI_VIEW_STATUS_CHARS 由 256 抬到
+# 288 那次，如果这里还写死 256，下一个跑本脚本的人会重新"发现"一条已经拍板关闭的溢出。
+# 读不到就 die，而不是退回一个看着合理的默认值（本脚本的一贯口径）。
+my ($hdr_cap, $hdr_small);
+{
+  my $hdr = do { use File::Basename; dirname(__FILE__) . '/../EasyEfiPkg/Include/Contract/GuiView.h'; };
+  open(my $hh, '<:encoding(UTF-8)', $hdr) or die "open $hdr: $!\n";
+  while (my $l = <$hh>) {
+    $hdr_cap   = $1 if $l =~ /^#define\s+GUI_VIEW_STATUS_CHARS\s+(\d+)/;
+    $hdr_small = $1 if $l =~ /^#define\s+GUI_VIEW_SMALL_CHARS\s+(\d+)/;
+  }
+  close $hh;
+}
+die "在契约头里找不到 GUI_VIEW_STATUS_CHARS（写法变了？同步改本脚本）\n" unless defined $hdr_cap;
+die "在契约头里找不到 GUI_VIEW_SMALL_CHARS（写法变了？同步改本脚本）\n" unless defined $hdr_small;
+
+my $cap = $hdr_cap;
 for my $a (@ARGV) { $cap = $a if $a =~ /^\d+$/ }
 open(my $fh, '<:encoding(UTF-8)', $src) or die "open $src: $!";
 my @lines = <$fh>; close $fh;
 
 # 区掩码（GuiView.c:486-490 + GuiView.h:220-229）：Z_LIST=bit0，所以 Z_NAV(=BASE=1|2|4) **也含** bit0。
 my %Z = (Z_LIST => 1, Z_DLG => 8, Z_PAGE => 1|8, Z_NAV => 1|2|4, Z_ANY => 0);
-my $SMALL = 48;
+my $SMALL = $hdr_small;
 
 my $table = '';
 my %rows  = ();

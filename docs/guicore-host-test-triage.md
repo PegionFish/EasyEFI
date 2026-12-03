@@ -84,7 +84,7 @@ EasyEfiPkg.dec"）互相打架，且 `EasyEfiPkg.dec:11-15` 里确实没有对�
 `KeyZh(CutParen)` / `Need` 递推），每次重新解析 `GuiView.c`，所以表格一改数字就跟着改：
 
 ```bash
-perl tools/keybar-length.pl                                    # 默认 CAP=256，读 EasyEfiPkg/Library/GuiCoreLib/GuiView.c
+perl tools/keybar-length.pl                                    # CAP 自动读契约头（现 288），读 EasyEfiPkg/Library/GuiCoreLib/GuiView.c
 perl tools/keybar-length.pl <GuiView.c> 288                    # 换 CAP 看会不会截断
 ```
 
