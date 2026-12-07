@@ -73,24 +73,4 @@ public interface IPayloadSource
     Stream OpenDecompressed();
 }
 
-// ---- 入口：实现见 Flasher.cs（CORE 单元所有）----
-public static class DiskScanner
-{
-    public static IReadOnlyList<DiskInfo> Enumerate(TargetPolicy policy) => NotImplemented.Go<IReadOnlyList<DiskInfo>>(nameof(Enumerate));
-    public static DiskInfo Get(int number, TargetPolicy policy) => NotImplemented.Go<DiskInfo>(nameof(Get));
-}
-
-public static class Flasher
-{
-    public static FlashReport Run(FlashRequest req, IFlashObserver observer, CancellationToken cancel)
-        => NotImplemented.Go<FlashReport>(nameof(Run));
-}
-
-internal static class NotImplemented
-{
-    public static T Go<T>(string member) =>
-        throw new System.NotImplementedException($"EasyEFI.Core.{member} 尚未实现（见 installer/CORE-API.md）");
-
-    public static void Go(string member) =>
-        throw new System.NotImplementedException($"EasyEFI.Core.{member} 尚未实现（见 installer/CORE-API.md）");
-}
+// ---- 入口实现在 DiskScanner.cs / Flasher.cs（CORE 单元所有），这里只留类型 ----
