@@ -4,11 +4,13 @@
 # 用法: build-one.sh <module.inf 相对仓库根> <X64|AARCH64> [toolchain] [dsc] [额外 build 参数...]
 #   toolchain 省略时按架构取默认：X64 → CLANGDWARF，AARCH64 → GCC（AGENTS.md 既有约定）
 #   架构写法会归一化：AA64|ARM64 → AARCH64，X86_64|AMD64 → X64
-#   AA64: -t GCC + GCC_AARCH64_PREFIX=""（原生 gcc 即目标编译器）
+#   AA64: -t GCC；aarch64 宿主留 GCC_AARCH64_PREFIX=""（原生 gcc 即目标编译器），
+#         x86_64 宿主交叉要 GCC_AARCH64_PREFIX=aarch64-linux-gnu-
 #   X64 : -t CLANGDWARF（clang 交叉；需 llvm-ar/lld 在 PATH，可选 CLANG_BIN 前缀）
 # 环境变量:
 #   EASYEFI_WS   仓库根，默认 = 本脚本的上级目录（旧版硬编码 $HOME/EasyEFI，换 worktree 就指向别的树）
 #   EDK2_DIR     edk2 树，默认 $HOME/.cache/easyefi/edk2（必须在仓库树外，见 docs/build-recipe.md）
+#   GCC_AARCH64_PREFIX  AARCH64 交叉前缀；不设=空（aarch64 原生宿主），x86_64 宿主填 aarch64-linux-gnu-
 #   EASYEFI_SKIP_COMPONENT_CHECK=1  跳过"-m 模块必须在 DSC [Components]"预检
 #
 # 为什么要这些预检（全部是读 BaseTools 源码得出的确定行为，不是猜测）：
@@ -176,7 +178,13 @@ if ! source "$EDK2/edksetup.sh" --reconfig >"$SETUP_LOG" 2>&1; then
   head -20 "$SETUP_LOG" >&2 || true
   die "edksetup.sh --reconfig 失败（完整日志：$SETUP_LOG）"
 fi
-export GCC_AARCH64_PREFIX=""
+# 宿主是 aarch64 原生（旧 Fedora 构建机）时前缀为空，宿主 gcc 即目标编译器；
+# 宿主是 x86_64 交叉到 AARCH64 时必须给三元组 aarch64-linux-gnu-（Arch/Debian 命名）。
+# 原先这里无条件 `export GCC_AARCH64_PREFIX=""`，等于把"宿主架构是 aarch64"钉进脚本：
+# 换到 x86_64 构建机后每条 AARCH64 流都会在第一个 .c 上以宿主 gcc 报"unknown argument"，
+# 且报错看不出根因。改成只在未设置时给空默认，允许调用方按宿主架构覆盖。
+: "${GCC_AARCH64_PREFIX:=}"
+export GCC_AARCH64_PREFIX
 cd "$WORKSPACE"
 
 note "WORKSPACE=$WORKSPACE"
