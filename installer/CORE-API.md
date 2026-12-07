@@ -124,9 +124,13 @@ GPT 头字段偏移（已在 PS 里验证过的）：`MyLBA@24`、`AlternateLBA@
 2. **写盘要 `FlushViewOfFile` + `FlushFileBuffers`**，8 MiB 分块（`:182-209`）。
 3. **危险度分级**：`IsBoot`/`IsSystem`/`HasPageFile` → 直接拒绝，不给"我确定"按钮；
    非 USB 且用户没显式放宽 → 拒绝并要求二次确认文案。
-4. **APP 侧确认门槛**：用户必须**手动键入** `ERASE` 才能激活"开始刷写"，
-   且界面要显示目标盘的型号/容量/现有分区（沿用 PS 里"盘身份硬校验"的思路，
+4. **APP 侧确认门槛（2026-12-08 用户改定）**：勾选"我确认该盘数据将全部清除"（勾选文案里
+   动态写入目标盘的盘号/型号/容量）才能激活"开始刷写"；点击后再弹一次二次确认窗，
+   列出盘号 / 型号 / 容量 / 序列号 / 将被清除的分区与盘符，用户点"仍然抹除并刷写"才真正开始。
+   原设计的"手打 ERASE"已被用户否掉，不要实现成输入框。
+   界面要显示目标盘的型号/容量/现有分区（沿用 PS 里"盘身份硬校验"的思路，
    但把钉死的 SN/型号改成"展示 + 让用户确认"，因为安装器面向任意 U 盘）。
+   **Core 侧的硬拒绝不变**：`IsBoot`/`IsSystem`/`HasPageFile` 仍然不给任何绕过入口。
 5. **NTFS 扩容顺序**：`Update-HostStorageCache` → 等分区可见（最多 30s，`:379-385`）→
    `Resize-Partition` → `Resize-Volume`（`:388-413`）。C# 侧走 WMI
    `MSFT_Partition`/`MSFT_Volume` 的 `Resize` 方法（`Root\Microsoft\Windows\Storage`）。

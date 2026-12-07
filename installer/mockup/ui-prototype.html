@@ -1,0 +1,257 @@
+<!doctype html>
+<!-- EasyEFI 安装器 UI 原型（评审用，非实现）。
+     决策来源：极简单页 / 勾选确认+二次弹窗 / 深色现代自绘。
+     顶部状态条可切换五种运行态，点"开始刷写"能看到真实流转。 -->
+<meta charset="utf-8">
+<title>EasyEFI 安装器 — UI 原型</title>
+<style>
+  :root{
+    --bg:#0d1016; --panel:#161a22; --panel2:#1d222c; --line:#2a3140;
+    --fg:#e8ecf4; --muted:#8b95a9; --dim:#5e6779;
+    --accent:#4c8dff; --ok:#22c39a; --warn:#e0a63c; --err:#f2555a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#05070b;color:var(--fg);
+    font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+    display:flex;flex-direction:column;align-items:center;padding:28px 16px;gap:14px}
+
+  /* 原型控制条（真程序里没有） */
+  .proto{display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+    background:#0a0d13;border:1px solid var(--line);border-radius:10px;padding:8px 12px;width:720px}
+  .proto b{font-size:12px;color:var(--dim);font-weight:600;letter-spacing:.04em}
+  .chip{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);
+    background:transparent;color:var(--muted);cursor:pointer}
+  .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+
+  /* 窗口本体 = 实际交付的窗体尺寸 */
+  .win{width:720px;background:var(--bg);border:1px solid #303849;border-radius:12px;
+    overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.6)}
+  .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;
+    background:linear-gradient(180deg,#1a1f28,#141821);border-bottom:1px solid var(--line)}
+  .bar .dot{width:11px;height:11px;border-radius:50%;background:#3a4152}
+  .bar h1{font-size:12.5px;font-weight:600;color:var(--muted);margin:0 0 0 6px;letter-spacing:.02em}
+  .body{padding:22px 24px 24px;display:flex;flex-direction:column;gap:16px}
+
+  .diskcard{display:flex;align-items:center;gap:14px;background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .diskcard.busy{opacity:.55}
+  .icon{width:42px;height:42px;border-radius:9px;background:#1f2530;border:1px solid #303849;
+    display:grid;place-items:center;font-size:19px;flex:none}
+  .diskcard .meta{flex:1;min-width:0}
+  .diskcard .name{font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px}
+  .diskcard .sub{color:var(--muted);font-size:12.5px;margin-top:2px}
+  .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid;font-weight:500}
+  .badge.usb{color:var(--accent);border-color:#26456f;background:#132033}
+  .badge.risk{color:var(--warn);border-color:#5c471f;background:#241c0f}
+  select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;min-width:210px}
+  .empty{color:var(--muted);font-size:13.5px;display:flex;align-items:center;gap:10px;
+    background:var(--panel);border:1px dashed #39425450;border-radius:10px;padding:18px}
+  .spin{width:14px;height:14px;border:2px solid #39425a;border-top-color:var(--accent);
+    border-radius:50%;animation:sp 1s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  .imgline{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);
+    border-top:1px solid #212837;border-bottom:1px solid #212837;padding:9px 2px}
+  .imgline code{color:#b9c4d8;font-family:Cascadia,Consolas,monospace;font-size:12px}
+
+  .stage{display:none;flex-direction:column;gap:10px}
+  .stage.on{display:flex}
+  .phead{display:flex;justify-content:space-between;align-items:baseline;font-size:13px}
+  .phead b{font-weight:600;font-size:14px}
+  .phead span{color:var(--dim);font-variant-numeric:tabular-nums}
+  .track{height:8px;border-radius:999px;background:#1c2230;overflow:hidden}
+  .fill{height:100%;width:0;background:linear-gradient(90deg,#3b7cec,#5aa2ff);
+    border-radius:999px;transition:width .35s ease}
+  .fill.done{background:linear-gradient(90deg,#1ea887,#2ecfa6)}
+  .fill.fail{background:linear-gradient(90deg,#c8434a,#f2555a)}
+  .steps{display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px}
+  .st{padding:3px 9px;border-radius:6px;background:#151a23;color:var(--dim);border:1px solid #212837}
+  .st.run{color:var(--accent);border-color:#26456f;background:#12203a}
+  .st.ok{color:var(--ok);border-color:#1c4a3d;background:#0f2a23}
+  .st.fail{color:var(--err);border-color:#5c2429;background:#2a1215}
+  .result{font-size:13px;border-radius:9px;padding:11px 14px}
+  .result.ok{background:#0f2a23;border:1px solid #1c4a3d;color:#8ce6c4}
+  .result.err{background:#2a1215;border:1px solid #5c2429;color:#f7a7aa}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #1f2632}
+  th{color:var(--dim);font-weight:500}
+  td.mono{font-family:Cascadia,Consolas,monospace;color:#b9c4d8}
+  td.yes{color:var(--ok)} td.no{color:var(--err)}
+
+  details.log{border:1px solid #212837;border-radius:9px;background:#0a0d13}
+  details.log summary{cursor:pointer;padding:8px 14px;font-size:12.5px;color:var(--muted);list-style:none}
+  details.log summary::-webkit-details-marker{display:none}
+  details.log summary::before{content:"▸ ";color:var(--dim)}
+  details.log[open] summary::before{content:"▾ "}
+  pre{margin:0;padding:0 14px 12px;font:11.5px/1.7 Cascadia,Consolas,monospace;color:#7f8a9e;
+    white-space:pre-wrap;max-height:150px;overflow:auto}
+
+  .foot{display:flex;align-items:center;gap:14px}
+  .chk{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;color:var(--muted);
+    cursor:pointer;flex:1;user-select:none}
+  .chk input{margin-top:2px;accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
+  button.primary{background:var(--accent);color:#fff;border:0;border-radius:9px;
+    padding:11px 26px;font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;
+    box-shadow:0 6px 18px #1c4b9a55}
+  button.primary:hover{filter:brightness(1.1)}
+  button.primary:disabled{background:#232a37;color:#4d5768;box-shadow:none;cursor:not-allowed}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--muted);
+    border-radius:8px;padding:9px 18px;font:inherit;font-size:13px;cursor:pointer}
+  button.danger{background:var(--err);color:#fff;border:0;border-radius:9px;
+    padding:10px 22px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+
+  /* 二次确认弹窗 */
+  .mask{position:fixed;inset:0;background:#05070bd0;display:none;place-items:center;backdrop-filter:blur(3px)}
+  .mask.on{display:grid}
+  .modal{width:480px;background:var(--panel);border:1px solid #3a2730;border-radius:14px;
+    padding:22px 24px;box-shadow:0 30px 70px rgba(0,0,0,.7)}
+  .modal h2{margin:0 0 4px;font-size:17px;display:flex;gap:9px;align-items:center}
+  .modal h2 .tri{color:var(--err);font-size:20px}
+  .modal p{margin:0 0 14px;color:var(--muted);font-size:13px}
+  .modal .who{background:#12151c;border:1px solid var(--line);border-radius:9px;padding:12px 14px;
+    font-size:12.5px;margin-bottom:16px}
+  .modal .who div{display:flex;justify-content:space-between;padding:2px 0}
+  .modal .who span{color:var(--dim)}
+  .modal .acts{display:flex;justify-content:flex-end;gap:10px}
+</style>
+
+<div class="proto">
+  <b>原型状态</b>
+  <button class="chip" data-s="empty" aria-pressed="false">未插 U 盘</button>
+  <button class="chip" data-s="ready" aria-pressed="true">已选盘 待确认</button>
+  <button class="chip" data-s="busy">刷写中</button>
+  <button class="chip" data-s="ok">完成</button>
+  <button class="chip" data-s="err">失败</button>
+  <b style="margin-left:auto">原型专用，非交付 UI</b>
+</div>
+
+<div class="win">
+  <div class="bar">
+    <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <h1>EasyEFI 安装器 · 固件 v0.8 · build 8f938a5</h1>
+  </div>
+
+  <div class="body">
+
+    <!-- 空态 -->
+    <div class="stage" data-stage="empty">
+      <div class="empty"><span class="spin"></span>没有检测到可移动 U 盘。插入后点右下角"重新检测"。</div>
+    </div>
+
+    <!-- 选盘 -->
+    <div class="stage on" data-stage="pick">
+      <div class="diskcard" id="card">
+        <div class="icon">⛁</div>
+        <div class="meta">
+          <div class="name">ERAZER F503 <span class="badge usb">USB</span></div>
+          <div class="sub">磁盘 4 · 29.7 GiB · 现有分区：BOOTX64(FAT32) TOOLKIT(NTFS) → 全部将被清除</div>
+        </div>
+        <select id="sel">
+          <option>磁盘 4 · ERAZER F503 · 29.7 GiB</option>
+          <option>磁盘 5 · SanDisk Ultra · 14.5 GiB</option>
+        </select>
+      </div>
+
+      <div class="imgline">
+        <span>内嵌固件：<code>easyefi-integrated.img</code> 384 MiB · 三分区（2×ESP + NTFS 资料区）</span>
+        <span>SHA-256 <code>2c76254f</code></span>
+      </div>
+    </div>
+
+    <!-- 进度 / 结果 -->
+    <div class="stage" data-stage="prog">
+      <div class="phead"><b id="ptitle">正在写入镜像…</b><span id="pnum">142 / 384 MiB · 61.2 MB/s</span></div>
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <div class="steps" id="steps">
+        <span class="st ok">身份校验</span><span class="st ok">解除占用</span>
+        <span class="st run">写入镜像</span><span class="st">迁移备份 GPT</span>
+        <span class="st">扩容资料区</span><span class="st">分区校验</span>
+      </div>
+    </div>
+
+    <div class="stage" data-stage="ok">
+      <div class="result ok">✔ 刷写完成。资料区已扩到 29.4 GiB（NTFS，卷标 TOOLKIT）。安全弹出后重插即可从 U 盘启动。</div>
+      <table>
+        <tr><th>分区</th><th>容量</th><th>镜像 SHA-256</th><th>盘上 SHA-256</th><th>比对</th></tr>
+        <tr><td>P1 BOOTX64</td><td>64 MiB</td><td class="mono">f19c…a20b</td><td class="mono">f19c…a20b</td><td class="yes">一致</td></tr>
+        <tr><td>P2 BOOTAA64</td><td>64 MiB</td><td class="mono">07ad…5e11</td><td class="mono">07ad…5e11</td><td class="yes">一致</td></tr>
+        <tr><td>P3 TOOLKIT</td><td>256 MiB</td><td class="mono">c3b0…9f72</td><td class="mono">c3b0…9f72</td><td class="yes">一致</td></tr>
+      </table>
+    </div>
+
+    <div class="stage" data-stage="err">
+      <div class="result err">✖ 失败于「扩容资料区」：Resize-Volume 返回 0x80070005（卷被占用）。
+        <br><b>盘已写好并可引导</b>，仅资料区仍是模板的 256 MiB。可拔插后重试，或用"仅扩容资料区"单独执行。</div>
+    </div>
+
+    <details class="log"><summary>详细日志</summary>
+      <pre>[23:41:02] target: #4 'ERAZER F503' SN=FC001F4C4881F 31,908,702,208 bytes bus=USB
+[23:41:02] OK: target identity verified (USB / not boot / not system / no pagefile)
+[23:41:04] hashing image ... sha256=2c76254f6fc3 (1.8s)
+[23:41:04] clearing disk 4 ... OK: FSCTL_LOCK_VOLUME + dismount
+[23:41:06] writing 402,653,184 bytes -&gt; \\.\PhysicalDrive4
+[23:41:13]   142,606,336 / 402,653,184 bytes (61.2 MB/s)</pre>
+    </details>
+
+    <div class="foot">
+      <label class="chk"><input type="checkbox" id="ack">
+        <span>我确认 <b style="color:var(--fg)">磁盘 4（ERAZER F503, 29.7 GiB）</b>上的所有数据将被永久清除，且这不是我的系统盘或数据盘。</span></label>
+      <button class="ghost" id="rescan">重新检测</button>
+      <button class="primary" id="go" disabled>开始刷写</button>
+      <button class="ghost" id="cancel" style="display:none">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="mask">
+  <div class="modal">
+    <h2><span class="tri">⚠</span>确认抹除整块磁盘？</h2>
+    <p>这一步不可撤销。写入前请再核对一次盘符与型号。</p>
+    <div class="who">
+      <div><span>目标</span><b>磁盘 4 · \\\\.\\PhysicalDrive4</b></div>
+      <div><span>型号</span><b>ERAZER F503</b></div>
+      <div><span>容量</span><b>29.7 GiB (31,908,702,208 B)</b></div>
+      <div><span>序列号</span><b>FC001F4C4881F</b></div>
+      <div><span>将被清除的分区</span><b>E: BOOTX64 · F: TOOLKIT</b></div>
+    </div>
+    <div class="acts">
+      <button class="ghost" id="no">取消</button>
+      <button class="danger" id="yes">仍然抹除并刷写</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const S={empty:['empty'],ready:['pick'],busy:['pick','prog'],ok:['pick','prog','ok'],err:['pick','prog','err']};
+let cur='ready';
+function render(){
+  document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c.dataset.s===cur));
+  const want=S[cur];
+  document.querySelectorAll('.stage').forEach(st=>st.classList.toggle('on',want.includes(st.dataset.stage)));
+  const busy=cur==='busy';
+  document.getElementById('card').classList.toggle('busy',busy);
+  document.getElementById('go').style.display=busy?'none':'';
+  document.getElementById('rescan').style.display=busy?'none':'';
+  document.getElementById('cancel').style.display=busy?'':'none';
+  const f=document.getElementById('fill');
+  f.style.width=busy?'37%':(cur==='ok'?'100%':cur==='err'?'82%':'0%');
+  f.className='fill'+(cur==='ok'?' done':cur==='err'?' fail':'');
+  document.getElementById('ptitle').textContent=cur==='err'?'失败于「扩容资料区」':cur==='ok'?'完成':'正在写入镜像…';
+  document.getElementById('pnum').textContent=cur==='ok'?'384 / 384 MiB':cur==='err'?'资料区扩容未完成':'142 / 384 MiB · 61.2 MB/s';
+  const ack=document.getElementById('ack');
+  ack.disabled=busy||cur==='ok'||cur==='err';
+  if(cur==='ready'){ack.checked=false}else if(busy||cur==='ok'||cur==='err'){ack.checked=true}
+  document.getElementById('go').disabled=!ack.checked;
+}
+document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{cur=c.dataset.s;render()});
+document.getElementById('ack').onchange=e=>{document.getElementById('go').disabled=!e.target.checked};
+document.getElementById('go').onclick=()=>document.getElementById('mask').classList.add('on');
+document.getElementById('no').onclick=()=>document.getElementById('mask').classList.remove('on');
+document.getElementById('yes').onclick=()=>{document.getElementById('mask').classList.remove('on');cur='busy';render();
+  let p=37;const t=setInterval(()=>{p+=7;if(p>=100){clearInterval(t);cur='ok';render();}
+    document.getElementById('fill').style.width=p+'%';
+    document.getElementById('pnum').textContent=Math.round(p*3.84)+' / 384 MiB · 61.2 MB/s';},420)};
+document.getElementById('rescan').onclick=()=>{cur='empty';render()};
+render();
+</script>
