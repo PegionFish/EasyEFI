@@ -1,0 +1,45 @@
+# 换行符硬约束：构建与刷盘脚本最终在 Linux/macOS 上执行，CRLF 会让 bash 直接跑挂
+# （Windows 侧 core.autocrlf=true 曾把 "LF will be replaced by CRLF" 留在 diff 里）。
+# 只覆盖确实需要 LF 的类型，smoke/ 下已入库的串口日志证据保持原样不重规范化。
+*.sh        text eol=lf
+*.bash      text eol=lf
+*.command   text eol=lf
+*.ps1       text eol=lf
+*.py        text eol=lf
+*.mk        text eol=lf
+Makefile    text eol=lf
+*.c         text eol=lf
+*.h         text eol=lf
+*.S         text eol=lf
+*.inf       text eol=lf
+*.dsc       text eol=lf
+*.inc       text eol=lf
+*.uni       text eol=lf
+*.nsh       text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.xml       text eol=lf
+# QEMU 期望串口日志参与 diff 比对，必须是 LF
+tests/expect/** text eol=lf
+Dockerfile  text eol=lf
+
+*.efi   binary
+*.img   binary
+*.fd    binary
+*.rom   binary
+*.ttf   binary
+*.otf   binary
+*.ttc   binary
+*.woff2 binary
+*.png   binary
+*.jpg   binary
+*.ico   binary
+*.gz    binary
+*.zst   binary
+*.tar   binary
+*.zip   binary
+*.pdf   binary
+*.exe   binary
+*.dll   binary
