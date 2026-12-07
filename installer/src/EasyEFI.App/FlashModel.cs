@@ -215,16 +215,14 @@ internal static class FlashModel
 
     /// <summary>
     /// 勾选框文案 = 前缀 + 目标盘身份（加粗）+ 后缀。原型：<b>磁盘 4（ERAZER F503, 29.7 GiB）</b>。
-    /// 没有目标盘时不出现"磁盘 N"这种假数据。
+    /// 没有目标盘时整句话不该读成"确认清除"——那时它是一句提示，不是一个待确认的承诺。
     /// </summary>
     public static (string Prefix, string Target, string Suffix) AckText(DiskInfo? disk)
-    {
-        const string prefix = "我确认 ";
-        const string suffix = "上的所有数据将被永久清除，且这不是我的系统盘或数据盘。";
-        return disk is null
-            ? (prefix, "目标盘（尚未检测到 U 盘）", suffix)
-            : (prefix, $"磁盘 {disk.Number.ToString(CultureInfo.InvariantCulture)}（{disk.FriendlyName}, {Formatters.Gib(disk.Size)}）", suffix);
-    }
+        => disk is null
+            ? ("", "请先选择目标盘", "")
+            : ("我确认 ",
+               $"磁盘 {disk.Number.ToString(CultureInfo.InvariantCulture)}（{disk.FriendlyName}, {Formatters.Gib(disk.Size)}）",
+               " 上的所有数据将被永久清除，且这不是我的系统盘或数据盘。");
 
     /// <summary>现有分区一行（⚠ 不能假设盘上已经是我们的三分区布局——实测这只 SanDisk 是 MBR 单 FAT32）。</summary>
     public static string ExistingPartitions(DiskInfo disk)

@@ -107,7 +107,15 @@ internal sealed class MainForm : Form
         _empty.Visible = !showPick;
         _empty.Message = _m.ScanError is { Length: > 0 } err
             ? "扫描磁盘失败：" + err + "\n这不是「没插 U 盘」——点右下角「重新检测」可重试；提示需要管理员时请以管理员身份运行。"
-            : "没有检测到可移动 U 盘。插入后点右下角「重新检测」。";
+            // 找到了盘但一块都不合格。绝不能报成"没有检测到可移动 U 盘"：那句话会把人推去
+            // 反复拔插，而真实原因（系统盘 / 页面文件判不准 / 非 USB）本来就写在排除理由里。
+            // 理由只上第一块盘 + 计数：整份清单已经在「详细日志」里，全铺到主面板会把
+            // "极简单页"撑成一屏读不完的表格（实测 6 块盘 = 窗口 1114px 高）。
+            : _m.Rejected.Count > 0
+                ? $"检测到 {_m.Rejected.Count} 块物理盘，但没有一块符合写入条件。"
+                  + $"\n第一个：{DiskViewModel.Summarize(_m.Rejected.Take(1))}"
+                  + "\n逐盘原因见下方「详细日志」。"
+                : "没有检测到可移动 U 盘。插入后点右下角「重新检测」。";
         _empty.Spinning = _scanning && _m.ScanError is null;
 
         _card.Visible = showPick;
@@ -190,7 +198,8 @@ internal sealed class MainForm : Form
             return h;
         }
 
-        if (_empty.Visible) Place(_empty, Theme.Px(_scanning || _m.ScanError is not null ? 62 : 54));
+        // 高度由消息行数决定（Px(54) 只当下限）：写死高度会把"为什么你的盘不在列表里"的理由裁掉
+        if (_empty.Visible) Place(_empty, Math.Max(Theme.Px(54), _empty.NaturalHeight(w)));
         else
         {
             Place(_card, _card.NaturalHeight(w));

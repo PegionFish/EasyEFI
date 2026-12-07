@@ -1,12 +1,14 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace EasyEFI.App;
 
 /// <summary>
-/// 入口。三种模式：
+/// 入口。四种模式：
 ///   无参数            → 打开主窗（正常用户路径）
 ///   --selftest        → 附着父控制台，跑 Core.SelfTest.Run，退出码即其返回值
 ///   --target-file=…   → 无 UI 的流水线自测（把整条刷盘流程打到普通文件上）
+///   --dump-ui=…       → 无头渲染主窗到 PNG + 控件几何清单（UI 评审用）
 /// 界面里不出现任何开发者开关，隐藏参数只能从命令行进来（见 Options）。
 /// </summary>
 internal static class Program
@@ -18,11 +20,78 @@ internal static class Program
 
         if (opt.SelfTest) return RunSelfTest();
         if (opt.TargetFile is not null) return RunFileTarget(opt);
+        if (opt.DumpUi is not null) return RunDumpUi(opt);
 
         ApplicationConfiguration.Initialize();
         using var form = new MainForm(opt);
         Application.Run(form);
         return 0;
+    }
+
+    /// <summary>
+    /// 无头 UI 出图。存在的理由有两条：exe 是 requireAdministrator，低完整性会话里的
+    /// CopyFromScreen 拿不到提权窗口的像素（实测截回来是一张纯白）；而"布局对不对"这件事
+    /// 前一个单元靠猜 bounds 已经浪费过一整轮，只能让程序自己把实测值吐出来。
+    /// PNG 用 DrawToBitmap（自绘控件走 WM_PRINT，能拿到真绘制结果），
+    /// 同目录再落一份 .txt 记录每个控件的 Bounds/PreferredSize/字体与 DPI 实测值。
+    /// </summary>
+    private static int RunDumpUi(Options opt)
+    {
+        bool attached = Native.TryAttachToParentConsole();
+        try
+        {
+            string png = Path.GetFullPath(opt.DumpUi!);
+            string txt = Path.ChangeExtension(png, ".txt");
+            ApplicationConfiguration.Initialize();
+            using var form = new MainForm(opt);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(60, 60);
+            form.Show();
+            // 让 OnLoad/首次布局/OnPaint 真正跑过，DoEvents 而不是 Sleep，免得消息泵没转
+            for (int i = 0; i < 15; i++)
+            {
+                Application.DoEvents();
+                Thread.Sleep(100);
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine("DeviceDpi=" + form.DeviceDpi + "  Theme.Px(100)=" + Theme.Px(100f).ToString("F2"));
+            sb.AppendLine("form bounds=" + form.Bounds + " client=" + form.ClientSize
+                + " minimum=" + form.MinimumSize + " font=" + form.Font.Name
+                + "/" + form.Font.SizeInPoints.ToString("F1") + "pt");
+            Walk(form, 0, sb);
+            File.WriteAllText(txt, sb.ToString());
+
+            using var bmp = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
+            form.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size));
+            Directory.CreateDirectory(Path.GetDirectoryName(png)!);
+            bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            Console.Out.WriteLine("dump: " + png + " (" + new FileInfo(png).Length + " B)  report: " + txt);
+            Console.Out.Flush();
+            form.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("dump-ui EXCEPTION: " + ex);
+            try { Console.Error.WriteLine("dump-ui 失败: " + ex); } catch { }
+            return 71;
+        }
+        finally
+        {
+            if (attached) Native.DetachConsole();
+        }
+    }
+
+    private static void Walk(Control c, int depth, StringBuilder sb)
+    {
+        foreach (Control child in c.Controls)
+        {
+            sb.AppendLine(new string(' ', depth * 2) + child.GetType().Name + " '" + child.Name + "' "
+                + child.Bounds + " vis=" + child.Visible + " pref=" + child.PreferredSize
+                + " font=" + child.Font.SizeInPoints.ToString("F1") + "pt");
+            Walk(child, depth + 1, sb);
+        }
     }
 
     /// <summary>

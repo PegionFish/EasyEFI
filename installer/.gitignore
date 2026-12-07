@@ -12,3 +12,6 @@ dist/
 payload/*.img
 payload/*.img.gz
 payload/payload-manifest.json
+
+# --dump-ui 的产物（PNG + 控件几何报告），UI 评审用，不入库
+.shots/

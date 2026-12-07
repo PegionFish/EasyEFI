@@ -95,7 +95,8 @@ internal static class CoreBridge
     {
         try
         {
-            IPayloadSource src = PayloadStore.Resolve(new Options(false, false, null, null, 0, false));
+            IPayloadSource src = PayloadStore.Resolve(
+                new Options(false, false, null, null, 0, false, null));
             string tmp = Path.Combine(
                 Path.GetDirectoryName(Path.GetFullPath(targetPath)) ?? Path.GetTempPath(),
                 "easyefi-dev-image-" + Guid.NewGuid().ToString("N")[..8] + ".img");

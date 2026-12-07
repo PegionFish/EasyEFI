@@ -236,7 +236,9 @@ internal sealed class EmptyNotice : Control
         Theme.FillRound(g, rect, Theme.Panel, Theme.RadiusCard, Theme.EmptyLine, dash: 1);
 
         int d = Theme.Px(14);
-        var box = new RectangleF(Theme.Px(18), (Height - d) / 2f, d, d);
+        int dotLineH = Theme.Measure("Ag字", Theme.Ui(13.5)).Height + Theme.Px(2);
+        // 单行时等价于垂直居中；多行时圆点跟着第一行走，不会飘到整块中间
+        var box = new RectangleF(Theme.Px(18), Theme.Px(8) + (dotLineH - d) / 2f, d, d);
         if (_spin)
         {
             using (var track = new Pen(Theme.SpinTrack, Math.Max(1.6f, Theme.Px(2f))))
@@ -254,6 +256,31 @@ internal sealed class EmptyNotice : Control
         var text = new Rectangle((int)box.Right + Theme.Px(10), Theme.Px(8),
             Width - (int)box.Right - Theme.Px(28), Height - Theme.Px(16));
         Theme.TextWrapped(g, _text, Theme.Ui(13.5), Theme.Muted, text);
+    }
+
+    /// <summary>
+    /// 消息折行后的自然高度（主窗布局用）。
+    /// 主窗原先把这个控件的高度写死 Px(54)，于是"检测到 N 块盘，但没有一块合格 + 逐盘理由"
+    /// 这种多行消息被裁得只剩第一行的头顶——恰恰是最需要看清理由的时候看不清。
+    /// </summary>
+    public int NaturalHeight(int width)
+    {
+        // 左右各让出：图标位 Px(18)+Px(14)，文字起点 Px(10)，右边距 Px(28)
+        int textW = Math.Max(Theme.Px(120), width - Theme.Px(18 + 14 + 10 + 28));
+        int lineH = Theme.Measure("Ag字", Theme.Ui(13.5)).Height + Theme.Px(2);
+        int lines = 0;
+        foreach (string para in (_text ?? string.Empty).Split('\n'))
+        {
+            int x = 0, n = 1;
+            foreach (string unit in Theme.WrapUnits(para))
+            {
+                int uw = Theme.Measure(unit, Theme.Ui(13.5)).Width;
+                if (unit != " " && x + uw > textW && x > 0) { n++; x = 0; }
+                x += uw;
+            }
+            lines += n;
+        }
+        return Math.Max(1, lines) * lineH + Theme.Px(16);
     }
 
     public void Rescale() => Invalidate();

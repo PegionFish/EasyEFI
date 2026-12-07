@@ -13,7 +13,8 @@ internal sealed record Options(
     string? TargetFile,
     string? ImagePath,
     long TargetFileSize,
-    bool Help)
+    bool Help,
+    string? DumpUi)
 {
     public static Options Parse(string[] raw)
     {
@@ -28,7 +29,7 @@ internal sealed record Options(
         }
 
         bool selfTest = false, nonUsb = false, help = false;
-        string? targetFile = null, image = null;
+        string? targetFile = null, image = null, dumpUi = null;
         long size = 0;
 
         foreach (string t in toks)
@@ -57,6 +58,11 @@ internal sealed record Options(
                     if (long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out long s) && s > 0) size = s;
                     else AppLog.BadArgument("--target-size 需要一个正整数字节数: " + val);
                     break;
+                case "--dump-ui":
+                    // 无头渲染：把窗体画进 PNG 并附一份控件几何清单。
+                    // 提权程序没法从外部可靠截屏，UI 评审只能让程序自己出图。
+                    dumpUi = NonEmpty(val);
+                    break;
                 default:
                     AppLog.BadArgument("忽略无法识别的参数: " + t);
                     break;
@@ -70,15 +76,16 @@ internal sealed record Options(
             size = Math.Max(imageBytes, 64L * 1024 * 1024) + 96L * 1024 * 1024;
         }
 
-        return new Options(selfTest, nonUsb, targetFile, image, size, help);
+        return new Options(selfTest, nonUsb, targetFile, image, size, help, dumpUi);
     }
 
-    private static readonly string[] ValueKeys = ["--target-file", "--image", "--target-size"];
+    private static readonly string[] ValueKeys = ["--target-file", "--image", "--target-size", "--dump-ui"];
 
     private static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
     /// <summary>有没有任何隐藏开关（有的话日志里要写明，别让"放宽"悄悄发生）。</summary>
-    public bool AnyDevSwitch => AllowNonUsb || TargetFile is not null || ImagePath is not null || TargetFileSize > 0;
+    public bool AnyDevSwitch => AllowNonUsb || TargetFile is not null || ImagePath is not null
+        || TargetFileSize > 0 || DumpUi is not null;
 
     /// <summary>UI 侧的盘筛选策略。放宽只发生在这里；Core 的系统盘/引导盘/页面文件硬拒与此无关。</summary>
     public TargetPolicy Policy => AllowNonUsb

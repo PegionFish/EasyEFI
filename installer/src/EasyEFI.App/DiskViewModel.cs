@@ -69,10 +69,17 @@ internal sealed class DiskViewModel
     }
 
     /// <summary>把被拒绝的盘写成给人看的理由（回答"为什么列表里没有我的盘"）。</summary>
-    public string RejectSummary()
+    public string RejectSummary() => Summarize(Rejected);
+
+    /// <summary>
+    /// 理由文本的唯一生成处。静态化是因为主窗的空状态也要用它 —— 同一份格式化抄两遍，
+    /// 迟早一边写了 bus 一边没写，排查时两边对不上。
+    /// </summary>
+    internal static string Summarize(IEnumerable<DiskView> rejected)
     {
-        if (Rejected.Count == 0) return "没有其他物理盘。";
-        return string.Join("\n", Rejected.Select(v =>
+        var list = rejected.ToList();
+        if (list.Count == 0) return "没有其他物理盘。";
+        return string.Join("\n", list.Select(v =>
             $"磁盘 {v.Number.ToString(CultureInfo.InvariantCulture)}（{v.Disk.FriendlyName}, {Formatters.Gib(v.Disk.Size)}, bus={v.Disk.BusType}）：{v.Verdict.Reason}"));
     }
 
