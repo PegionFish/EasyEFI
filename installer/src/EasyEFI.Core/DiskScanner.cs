@@ -276,11 +276,39 @@ internal static class Storage
             InstallerLog.Write("STORAGE_ADAPTER_DESCRIPTOR 查询失败 " + Win32.DeviceIoctlErrorName(err));
             return "Unknown";
         }
-        // STORAGE_ADAPTER_DESCRIPTOR { Version(4); Size(4); MaxTransferLength(4); MaxPhySctrs(4);
-        //                              MaxAlignment(4); BusType(4); MediaRotationRate(4) }
-        if (output.Length < 28) return "Unknown";
-        uint busType = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(24));
+        // STORAGE_ADAPTER_DESCRIPTOR（winioctl.h 官方定义，已逐字节对照本机实测）：
+        //   DWORD Version(0) Size(4) MaximumTransferLength(8) MaximumPhysicalPages(12) AlignmentMask(16)
+        //   BOOLEAN AdapterUsesPio(20) AdapterScansDown(21) CommandQueueing(22) AcceleratedTransfer(23)
+        //   BYTE BusType(24) WORD BusMajorVersion(26) WORD BusMinorVersion(28) BYTE SrbType(30) BYTE AddressType(31)
+        // **BusType 是 1 个 BYTE，在偏移 24**，整个结构 32 字节（本机实测 Size=32 吻合）。
+        // 这里栽过两次，都记下来免得再犯：按 4 字节读 24 → 0x00020011（把 BusType=0x11 和
+        // BusMajorVersion=2 拼成一个数）；改成读 20 → 0x01010002（那其实是四个 BOOLEAN 标志）。
+        // 偏移 24 从头到尾是对的，错的是宽度。
+        uint structSize = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(4));
+        if (structSize < 25)
+        {
+            LogAdapterAnomaly(output, structSize, "Size<25，装不下 BusType");
+            return "Unknown";
+        }
+        uint busType = output[24];
+        if (busType > Win32.BUS_CODE_MAX)
+        {
+            // 总线码超出已知枚举：不猜，按"认不出来"处理，让 Decide 走 PolicyRejected（fail closed），
+            // 绝不能因为解析失败就当成 U 盘放行。
+            LogAdapterAnomaly(output, structSize, $"BusType@24=0x{busType:X2} 超出枚举");
+            return "Unknown";
+        }
         return Win32.BusTypeName(busType);
+    }
+
+    /// <summary>
+    /// 解析异常时把原始字节落日志。结构体布局这事本轮已经猜错两次，
+    /// 没有原始字节就只能继续猜——让字节自己说话是唯一能收敛的办法。
+    /// </summary>
+    private static void LogAdapterAnomaly(byte[] output, uint structSize, string why)
+    {
+        InstallerLog.Write($"disk: STORAGE_ADAPTER_DESCRIPTOR 异常 Size={structSize} {why} " +
+            $"raw={Convert.ToHexString(output.AsSpan(0, Math.Min(32, output.Length)))} → 按未知总线处理");
     }
 
     private static (string Model, string? Serial) QueryDevice(SafeFileHandle h)
@@ -293,14 +321,18 @@ internal static class Storage
             InstallerLog.Write("STORAGE_DEVICE_DESCRIPTOR 查询失败 " + Win32.DeviceIoctlErrorName(err));
             return ("", null);
         }
-        // STORAGE_DEVICE_DESCRIPTOR: Version(4) Size(4) DeviceType(4) DeviceModifier(4) PIIdentifier(4)
-        // VendorIdOffset(4) ProductIdOffset(4) ProductRevisionOffset(4) SerialNumberOffset(4) BusType(4)
-        // RawPropertiesLength(4) RawDeviceProperties[]
+        // STORAGE_DEVICE_DESCRIPTOR（winioctl.h 官方定义）：
+        //   DWORD Version(0) Size(4)
+        //   BYTE DeviceType(8) DeviceTypeModifier(9) BOOLEAN RemovableMedia(10) BOOLEAN CommandQueueing(11)
+        //   DWORD VendorIdOffset(12) ProductIdOffset(16) ProductRevisionOffset(20) SerialNumberOffset(24)
+        //   STORAGE_BUS_TYPE BusType(28)  DWORD RawPropertiesLength(32)  BYTE RawDeviceProperties(36)
+        // 原先按 20/24/32 读三个字符串偏移，整体错位一档：读出来的是"固件版本 + 序列号"，
+        // 于是界面上 SanDisk 显示成「1.00 4C530000060112120404」而不是「SanDisk Ultra USB 3.0」。
         uint size = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(4));
         int limit = size > 0 && size <= output.Length ? (int)size : output.Length;
-        uint vendorOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(20));
-        uint productOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(24));
-        uint serialOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(32));
+        uint vendorOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(12));
+        uint productOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(16));
+        uint serialOff = BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan(24));
 
         string vendor = ReadAsciiZ(output, vendorOff, limit);
         string product = ReadAsciiZ(output, productOff, limit);

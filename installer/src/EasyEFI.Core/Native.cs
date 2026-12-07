@@ -101,28 +101,44 @@ internal static class Win32
     internal const int PARTITION_STYLE_GPT = 1;
     internal const int PARTITION_STYLE_RAW = 2;
 
-    // ---- STORAGE_BUS_TYPE（STORAGE_ADAPTER_DESCRIPTOR.BusType）----
+    // ---- STORAGE_BUS_TYPE（winioctl.h，已按 learn.microsoft.com 官方枚举顺序核对）----
+    // 这张表原先是错的（USB 写成 0x05、0x07 写成 iSCSI、NVMe 写成 0x0E），而 IsUsbBus 又拿
+    // "显示字符串"去比 "USB"，于是真 U 盘（code=0x07）被叫成 iSCSI、USB 筛选静默失配，
+    // 界面显示"没有检测到可移动 U 盘"——实际是找到了又全拒了。
+    // 顺序：0 Unknown,1 SCSI,2 ATAPI,3 ATA,4 1394,5 SSA,6 Fibre,7 USB,8 RAID,9 iSCSI,
+    //       10 SAS,11 SATA,12 SD,13 MMC,14 Virtual,15 FileBackedVirtual,16 Spaces,
+    //       17 NVMe,18 SCM,19 UFS,20 NVMeoF。注意 0x0A 是 SAS 不是 SD，SD 在 0x0C。
+    internal const uint BUS_CODE_UNKNOWN = 0x00;
+    internal const uint BUS_CODE_USB = 0x07;
+    internal const uint BUS_CODE_SD = 0x0C;
+    internal const uint BUS_CODE_MMC = 0x0D;
+    internal const uint BUS_CODE_NVME = 0x11;
+    internal const uint BUS_CODE_MAX = 0x14;   // NVMeoF；超过即驱动返回了我们不认识的枚举 → fail closed
+
     internal static string BusTypeName(uint code) => code switch
     {
-        0x00 => "BusTypeUnknown",
-        0x01 => "ATAPI",
-        0x02 => "ATA",
-        0x03 => "IEEE1394",
-        0x04 => "SCSI",
-        0x05 => "USB",
-        0x06 => "RAID",
-        0x07 => "iSCSI",
-        0x08 => "SAS",
-        0x09 => "SATA",
-        0x0A => "SD",
-        0x0B => "MMC",
-        0x0C => "Virtual",
-        0x0D => "FileBackedVirtual",
-        0x0E => "NvMe",
-        0x0F => "SCM",
-        0x11 => "UFS",
-        0x12 => "Emmc",
-        _ => "BusType" + code.ToString("X2"),
+        0x00 => "Unknown",
+        0x01 => "SCSI",
+        0x02 => "ATAPI",
+        0x03 => "ATA",
+        0x04 => "IEEE1394",
+        0x05 => "SSA",
+        0x06 => "Fibre",
+        0x07 => "USB",
+        0x08 => "RAID",
+        0x09 => "iSCSI",
+        0x0A => "SAS",
+        0x0B => "SATA",
+        0x0C => "SD",
+        0x0D => "MMC",
+        0x0E => "Virtual",
+        0x0F => "FileBackedVirtual",
+        0x10 => "StorageSpaces",
+        0x11 => "NVMe",
+        0x12 => "SCM",
+        0x13 => "UFS",
+        0x14 => "NVMeoF",
+        _ => "BusType" + code.ToString("X2", System.Globalization.CultureInfo.InvariantCulture),
     };
 
     internal const string BUS_TYPE_USB = "USB";
