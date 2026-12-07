@@ -51,3 +51,18 @@
 !include EasyEfiPkg/Application/FileManager/module.dsc.inc
 !include EasyEfiPkg/Application/Editor/module.dsc.inc
 !include boot/ShellRunner/module.dsc.inc
+
+# ---- S22 图形 GUI 栈（顺序即依赖方向：纯逻辑层在前，LVGL 相关在后）----
+# GuiCoreLib 不依赖 LVGL（只吃 Contract/GuiView.h），先合入保证 TUI 路径
+# 不受 LVGL 接线影响；回滚杠杆：注释掉下面 6 行即回到纯 TUI 平台构建。
+# 注意 LvglLib 的 [Components] 会让完整平台构建编 311 个上游 .c；
+# build-one.sh 走 -m 单模块，日常验证不受影响。
+# GuiDemo 只"能被编出来"：进不进 integrated 镜像由 scripts/integrate.sh +
+# boot/startup.nsh 决定，那两处本轮按用户裁决保持未改（GUI 默认入口待 Demo
+# 效果评审后再定），所以完整构建产出的 GuiDemo.efi 不会自动出现在镜像里。
+!include EasyEfiPkg/Library/GuiCoreLib/module.dsc.inc
+!include EasyEfiPkg/Library/LvglLib/module.dsc.inc
+!include EasyEfiPkg/Library/LvglPortLib/module.dsc.inc
+!include EasyEfiPkg/Library/LvglInputLib/module.dsc.inc
+!include EasyEfiPkg/Library/LvglFontCjkLib/module.dsc.inc
+!include EasyEfiPkg/Application/GuiDemo/module.dsc.inc
