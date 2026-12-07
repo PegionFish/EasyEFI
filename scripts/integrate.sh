@@ -59,10 +59,21 @@ else
   bash scripts/mkimage.sh --out easyefi-integrated.img --staging staging --size-mb "$SIZE_MB" --esp-mb "$ESP_MB"
 fi
 bash scripts/verify-image.sh easyefi-integrated.img
-echo "=== AA64 boot ==="
-bash scripts/qemu-run.sh --arch aa64 --image easyefi-integrated.img --expect tests/expect/integrated-aa64.txt --timeout 150 || echo "AA64 boot: check log (real Launcher marker differs from stub)"
+# QEMU 引导会写盘：直接在交付镜像上冒烟，会把刚 verify 过的 sha 改掉
+# （2026-12-08 在 x86_64 Arch 构建机实测：57560ffa → e9edef94，且事后无人察觉）。
+# 冒烟一律在副本上做，交付镜像引导前后保持同一 sha。
+SMOKE=easyefi-smoke.img
+cp -f easyefi-integrated.img "$SMOKE"
+DELIVERED_SHA=$(sha256sum easyefi-integrated.img | cut -d' ' -f1)
+# 引导失败仍然不阻断本脚本（stub 与真实 Launcher 的标记本就不同），但退出码必须可见：
+# 旧写法把 rc 吞进 || echo，绿灯和红灯在输出里长得一样。
+rc_aa64=0; bash scripts/qemu-run.sh --arch aa64 --image "$SMOKE" --expect tests/expect/integrated-aa64.txt --timeout 150 || rc_aa64=$?
+rc_x64=0
 if [[ $SKIP_X64 == 0 ]]; then
-  echo "=== x64 boot ==="
-  bash scripts/qemu-run.sh --arch x64 --image easyefi-integrated.img --expect tests/expect/integrated-x64.txt --timeout 300 || echo "x64 boot: check log"
+  bash scripts/qemu-run.sh --arch x64 --image "$SMOKE" --expect tests/expect/integrated-x64.txt --timeout 300 || rc_x64=$?
 fi
-echo "integrated image: easyefi-integrated.img"
+rm -f "$SMOKE"
+after=$(sha256sum easyefi-integrated.img | cut -d' ' -f1)
+[[ "$after" == "$DELIVERED_SHA" ]] || echo "WARN: 交付镜像在冒烟阶段被改动！$DELIVERED_SHA -> $after"
+echo "QEMU_RC aa64=$rc_aa64 x64=$rc_x64 (0=expect 全命中)"
+echo "integrated image: easyefi-integrated.img sha256=$DELIVERED_SHA"

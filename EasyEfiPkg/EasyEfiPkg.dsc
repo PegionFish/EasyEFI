@@ -66,3 +66,6 @@
 !include EasyEfiPkg/Library/LvglInputLib/module.dsc.inc
 !include EasyEfiPkg/Library/LvglFontCjkLib/module.dsc.inc
 !include EasyEfiPkg/Application/GuiDemo/module.dsc.inc
+# GuiMini 同 GuiDemo：只保证"能被编出来"，进不进镜像仍由 integrate.sh + startup.nsh 决定。
+# 缺这一行时它永不进平台构建，也就从未被任何真实工具链编译过（2026-12-08 x86_64 构建机发现）。
+!include EasyEfiPkg/Application/GuiMini/module.dsc.inc

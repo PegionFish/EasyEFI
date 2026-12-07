@@ -37,27 +37,60 @@ cleanup() { [[ -n "${QPID:-}" ]] && kill "$QPID" 2>/dev/null || true; rm -f "$QM
 trap cleanup EXIT
 
 if [[ "$ARCH" == x64 ]]; then
-  # 固件文件名：macOS Homebrew（edk2-*）vs Fedora edk2-ovmf（OVMF_*）
+  # 固件文件名：macOS Homebrew（edk2-*）vs Fedora/Arch edk2-ovmf（OVMF_*）
   if [[ -f "$FW/edk2-x86_64-code.fd" ]]; then
     CODE="$FW/edk2-x86_64-code.fd"; VARSRC="$FW/edk2-i386-vars.fd"
   elif [[ -f "$FW/OVMF_CODE.fd" ]]; then
     CODE="$FW/OVMF_CODE.fd"; VARSRC="$FW/OVMF_VARS.fd"
   else
-    FW=/usr/share/edk2/ovmf   # Fedora edk2-ovmf
-    CODE="$FW/4M/OVMF_CODE_4M.fd"; VARSRC="$FW/4M/OVMF_VARS_4M.fd"
-    [[ -f "$CODE" ]] || { CODE="$FW/OVMF_CODE.fd"; VARSRC="$FW/OVMF_VARS.fd"; }
+    # 分发版回退：Fedora（/usr/share/edk2/ovmf，4M 子目录可有可无）与
+    # Arch（edk2-ovmf 包装在 /usr/share/edk2-ovmf/x64 与 /usr/share/edk2/x64，
+    # 文件名带 .4m 后缀）。原先只列 Fedora，在 Arch 构建机上三条候选全不存在，
+    # qemu 直接以 "Unable to change the VM state" 失败，看起来像镜像问题
+    # （2026-12-08 x86_64 Arch 构建机 实测）。
+    for cand in /usr/share/edk2-ovmf/x64 /usr/share/edk2/x64 /usr/share/edk2/ovmf /usr/share/edk2/ovmf/4M; do
+      [[ -d "$cand" ]] || continue
+      for cf in OVMF_CODE.4m.fd OVMF_CODE_4M.fd OVMF_CODE.fd OVMF.fd; do
+        [[ -f "$cand/$cf" ]] || continue
+        vf=${cf/CODE/VARS}; [[ "$cf" == OVMF.fd ]] && vf=OVMF_VARS.fd
+        if [[ -f "$cand/$vf" ]]; then
+          CODE="$cand/$cf"; VARSRC="$cand/$vf"; break 2
+        elif [[ -f "$cand/OVMF_VARS.fd" ]]; then
+          CODE="$cand/$cf"; VARSRC="$cand/OVMF_VARS.fd"; break 2
+        fi
+      done
+    done
+    [[ -n "${CODE:-}" && -f "$CODE" ]] || { echo "no x64 UEFI firmware found under the usual paths" >&2; exit 1; }
   fi
   cp "$VARSRC" "$WORK/vars.fd"
-  set -- qemu-system-x86_64 -machine q35 -m 2G -accel tcg,thread=multi \
+  # 加速器：x86_64 宿主且有 /dev/kvm 时用 KVM（启动从分钟级降到秒级），
+  # 否则维持原有 tcg,thread=multi。两个条件都要：只判 -w /dev/kvm 不够——
+  # 非 x86 宿主上 /dev/kvm 同样可写，但那个 kvm 模块不支持 x86 guest。
+  # QEMU_DISPLAY=none 下 KVM 无窗口依赖，与原 tcg 路径行为一致。
+  ACCEL64="tcg,thread=multi"
+  [[ -w /dev/kvm && "$(uname -m)" == x86_64 ]] && ACCEL64="kvm"
+  set -- qemu-system-x86_64 -machine q35 -m 2G -accel "$ACCEL64" \
     -drive if=pflash,format=raw,readonly=on,file="$CODE" \
     -drive if=pflash,format=raw,file="$WORK/vars.fd"
 else
-  # 固件：macOS Homebrew edk2-aarch64-code.fd vs Fedora edk2-aarch64 QEMU_EFI.fd
-  [[ -d "$FW" ]] || FW=/usr/share/edk2/aarch64   # Fedora edk2-aarch64
+  # 固件：macOS Homebrew edk2-aarch64-code.fd vs 发行版 QEMU_EFI.fd
+  # （Arch 的 edk2-aarch64 包装在 /usr/share/edk2/aarch64 与 /usr/share/edk2/aa64）。
+  [[ -d "$FW" ]] || FW=/usr/share/edk2/aarch64
   FWFILE="$FW/edk2-aarch64-code.fd"
   [[ -f "$FWFILE" ]] || FWFILE="$FW/QEMU_EFI.fd"
-  # 加速器：Linux aarch64 宿主 KVM 优先，回退 TCG；macOS 用 hvf
-  if [[ -w /dev/kvm ]]; then ACCEL="kvm"; CPU="host"; else ACCEL="tcg"; CPU="cortex-a57"; fi
+  if [[ ! -f "$FWFILE" ]]; then
+    for d in /usr/share/edk2/aarch64 /usr/share/edk2/aa64 /usr/share/qemu /usr/share/edk2-ovmf/aarch64; do
+      for f in QEMU_EFI.fd edk2-aarch64-code.fd; do
+        [[ -f "$d/$f" ]] && { FWFILE="$d/$f"; break 2; }
+      done
+    done
+  fi
+  [[ -f "$FWFILE" ]] || { echo "no aarch64 UEFI firmware found" >&2; exit 1; }
+  # 加速器：KVM 只在**宿主本身就是 aarch64** 时可用于 aarch64 guest。
+  # 旧判据只看 -w /dev/kvm，于是在 x86_64 构建机（/dev/kvm 存在且 666）上
+  # 选成 `-accel kvm -cpu host`，qemu-system-aarch64 立刻失败；必须是
+  # uname -m 双条件。回退 TCG 时 -cpu host 同样非法，得给 cortex-a57。
+  if [[ -w /dev/kvm && "$(uname -m)" == aarch64 ]]; then ACCEL="kvm"; CPU="host"; else ACCEL="tcg"; CPU="cortex-a57"; fi
   [[ -d /System/Library ]] && ACCEL="hvf"
   set -- qemu-system-aarch64 -machine virt -cpu "$CPU" -m 2G -accel "$ACCEL" \
     -bios "$FWFILE"
