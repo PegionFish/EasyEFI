@@ -1,0 +1,14 @@
+# .NET 构建产物（installer/ 自带 ignore，避免与仓库根 .gitignore 的并发编辑冲突）
+bin/
+obj/
+publish/
+dist/
+*.user
+*.suo
+.vs/
+
+# 内嵌 payload 是构建产物：由 installer/tools/pack-payload.ps1 从服务器镜像生成，
+# 384 MiB 级的 raw 镜像与压缩包都不入库（仓库根本身也已 ignore *.img）。
+payload/*.img
+payload/*.img.gz
+payload/payload-manifest.json

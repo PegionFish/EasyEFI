@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EasyEFI.App/EasyEFI.App.csproj" />
+    <Project Path="src/EasyEFI.Core/EasyEFI.Core.csproj" />
+  </Folder>
+</Solution>

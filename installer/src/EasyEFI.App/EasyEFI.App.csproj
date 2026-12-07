@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>EasyEFI.App</RootNamespace>
+    <!-- 交付物名字就是用户双击的那个 exe -->
+    <AssemblyName>EasyEFI-Installer</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- 单文件自包含：用户机不需要装 .NET -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EasyEFI.Core\EasyEFI.Core.csproj" />
+  </ItemGroup>
+
+  <!-- payload 由 installer/tools/pack-payload.ps1 生成到 installer/payload/。
+       嵌入哪个文件名、用哪种压缩，由 APP 单元按 payload-manifest.json 决定，
+       这里刻意不预先写通配 EmbeddedResource：文件名没定就挂上去会让构建时断时续。 -->
+
+</Project>
