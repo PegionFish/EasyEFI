@@ -6,7 +6,7 @@
     资料区 P3 TOOLKIT 不锁死镜像容量：刷盘时扩展到盘尾并按 U 盘实容量在线扩容 NTFS
   - 把备份 GPT 迁移到盘尾（镜像只有 4 GiB，备份头原本在 4 GiB 处）
   - 分区级 SHA-256 对比（挂载前）校验 P1/P2/P3
-  - 输出 FLASH_RESULT=OK/FAILED，日志默认 D:\EasyEFI\.flash-usb-win.log
+  - 输出 FLASH_RESULT=OK/FAILED，日志默认仓库根目录的 .flash-usb-win.log（-LogPath 可覆盖）
 #>
 param(
   [Parameter(Mandatory=$true)][int]$DiskNumber,
@@ -15,7 +15,7 @@ param(
   [string]$ExpectedSerial = 'FC001F4C4881F',
   [string]$ExpectedModel  = 'ERAZER F503',
   [string]$ExpectedImageSha = '',
-  [string]$LogPath = 'D:\EasyEFI\.flash-usb-win.log',
+  [string]$LogPath = $(if ($PSScriptRoot) { Join-Path (Split-Path -Parent $PSScriptRoot) '.flash-usb-win.log' } else { Join-Path $env:TEMP '.flash-usb-win.log' }),
   [switch]$SkipContentVerify
 )
 
