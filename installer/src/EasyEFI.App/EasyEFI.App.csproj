@@ -11,8 +11,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 高 DPI：manifest 里声明会触发 WFO0003，改走项目属性（等价 Application.SetHighDpiMode） -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- 本单元没有任何设计器表面（控件全部代码手写、无 .Designer.cs/.resx），
+         WFO1000「属性未配置代码序列化」只针对设计器往返，这里不适用；其余警告仍然一律阻断。 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- 单文件自包含：用户机不需要装 .NET -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -25,8 +31,26 @@
     <ProjectReference Include="..\EasyEFI.Core\EasyEFI.Core.csproj" />
   </ItemGroup>
 
-  <!-- payload 由 installer/tools/pack-payload.ps1 生成到 installer/payload/。
-       嵌入哪个文件名、用哪种压缩，由 APP 单元按 payload-manifest.json 决定，
-       这里刻意不预先写通配 EmbeddedResource：文件名没定就挂上去会让构建时断时续。 -->
+  <!-- Core 的类型（DiskInfo/FlashRequest/FlashReport…）在 UI 层到处用，
+       逐文件 using 会把 20 个文件都污染一遍；这里按 ImplicitUsings 的机制一次性引入。 -->
+  <ItemGroup>
+    <Using Include="EasyEFI.Core" />
+  </ItemGroup>
+
+  <!-- payload 由 installer/tools/pack-payload.ps1 生成到 installer/payload/（PAYLOAD 单元所有）。
+       用 Exists() 包住：PAYLOAD 单元还没产出真镜像时，构建必须照样通过，
+       运行时由 PayloadStore 探测资源是否存在，UI 显示"未内嵌固件，可用镜像文件路径模式"。
+       LogicalName 固定，不随目录结构变化（见 CORE-API.md「payload 约定」）。 -->
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\payload\easyefi-integrated.img.gz')">
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\payload\easyefi-integrated.img.gz">
+      <LogicalName>EasyEFI.payload.img.gz</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\payload\payload-manifest.json')">
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\payload\payload-manifest.json">
+      <LogicalName>EasyEFI.payload.manifest.json</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 
 </Project>
