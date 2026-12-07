@@ -60,10 +60,21 @@ TEST (t07_2_unicode) {
   k.UnicodeChar = 0x08; ASSERT_EQ (TuiKeyToCommand (&k), CMD_BACKSPACE);
   k.UnicodeChar = 0x09; ASSERT_EQ (TuiKeyToCommand (&k), CMD_TAB);
   k.UnicodeChar = 0x00; ASSERT_EQ (TuiKeyToCommand (&k), CMD_NONE);
-  /* 其它控制符按 mock 语义透传为 CHAR（0x0A/0x1B/0x7F 不做特殊解释） */
+  /* 其它控制符透传为 CHAR（0x0A/0x7F 不做特殊解释） */
   k.UnicodeChar = 0x01; ASSERT_EQ (TuiKeyToCommand (&k), CMD_CHAR);
   k.UnicodeChar = 0x0A; ASSERT_EQ (TuiKeyToCommand (&k), CMD_CHAR);
-  k.UnicodeChar = 0x1B; ASSERT_EQ (TuiKeyToCommand (&k), CMD_CHAR);
+  /*
+   * 0x1B is the one exception, and this line used to claim otherwise. The S21
+   * firmware-compatibility fix (951e9b1, recorded in AGENTS.md "TuiInput ESC
+   * 兜底") maps Unicode 0x1B to CMD_ESC as well as SCAN_ESC, because on the
+   * USB-keyboard and serial paths OVMF delivers ESC as a plain Unicode code
+   * with ScanCode == 0 -- without the fallback the menu simply stops reacting
+   * to ESC. The test was written in S07 (644e5d4) against MockTui, which only
+   * knows SCAN_ESC, and was never revisited; it fails deterministically on the
+   * first Linux host build (2026-12-08), not sporadically. MockTui now carries
+   * the same branch, so t07_4_parity_* stays green.
+   */
+  k.UnicodeChar = 0x1B; ASSERT_EQ (TuiKeyToCommand (&k), CMD_ESC);
   k.UnicodeChar = 0x7F; ASSERT_EQ (TuiKeyToCommand (&k), CMD_CHAR);
 }
 

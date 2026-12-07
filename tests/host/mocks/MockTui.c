@@ -93,6 +93,16 @@ TUI_COMMAND TuiKeyToCommand (CONST TUI_KEY *Key) {
     case 0x0D: return CMD_ENTER;
     case 0x08: return CMD_BACKSPACE;
     case 0x09: return CMD_TAB;
+    /*
+     * ESC also arrives as bare Unicode 0x1B with ScanCode == 0 on the USB and
+     * serial paths -- that is why the real backend got this branch in the S21
+     * firmware-compatibility fix (TuiInput.c), and GuiView already treats 0x1B
+     * as Esc the same way (test_guiview.c "兜底编码"). The mock was never
+     * updated, so the full-Unicode parity sweep in test_mock_parity.c failed
+     * the moment the backend stopped being the only thing that aborted make
+     * first (2026-12-08, first Linux host build).
+     */
+    case 0x1B: return CMD_ESC;
     case 0: return CMD_NONE;
     default: return CMD_CHAR;
   }
