@@ -382,6 +382,27 @@
   # path -- a workspace-relative path fails because the compiler runs from the
   # Build directory, not from WORKSPACE.
   #
+  # AARCH64+GCC only: MODULE_TYPE=BASE makes build_rule append $(CC_XIPFLAGS),
+  # which tools_def sets to GCC_AARCH64_CC_XIPCOMMON = "-mstrict-align
+  # -mgeneral-regs-only". tiny_ttf's stb_truetype_htcw.h uses float arithmetic,
+  # and GCC refuses the combination outright ("'-mgeneral-regs-only' is
+  # incompatible with the use of floating-point types", hit 2026-12-08 on the
+  # x86_64 Arch host cross-building AARCH64). Replacing - with only
+  # -mstrict-align is the upstream pattern for a BASE library that legitimately
+  # needs VFP -- UnitTestFrameworkPkg/Library/CmockaLib.inf uses exactly that
+  # value, CryptoPkg OpensslLib*.inf empties it. Nothing here runs before the
+  # firmware enables FP: the only consumers are UEFI_APPLICATION modules.
+  # CLANGDWARF needs no such line -- its AARCH64 XIPFLAGS is already just
+  # -mstrict-align.
+  #
+  # The operator is "==", not "=": in EDK2's BuildOptions mini-language a value
+  # beginning with "=" is what marks an OVERRIDE (ModuleAutoGenHelper.py
+  # _ExpandBuildOption tests Options[Key].startswith("=")), so the single "="
+  # form would merely APPEND -mstrict-align after the default and leave
+  # -mgeneral-regs-only in place. Verified the hard way on 2026-12-08: the "="
+  # form produced "-mstrict-align -mgeneral-regs-only -mstrict-align".
+  GCC:*_*_AARCH64_CC_XIPFLAGS == -mstrict-align
+  #
   GCC:*_*_*_CC_FLAGS = -include LvglTinyTtfCompat.h -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-stringop-overflow -Wno-error
   CLANGDWARF:*_*_*_CC_FLAGS = -include LvglTinyTtfCompat.h -DLV_CONF_PATH=../../../EasyEfiPkg/Library/LvglLib/lv_conf.h -Wno-unknown-warning-option -Wno-unused -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-format -Wno-sign-compare -Wno-type-limits -Wno-error
 

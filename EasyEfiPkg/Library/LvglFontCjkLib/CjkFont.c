@@ -236,7 +236,13 @@ CjkExtIs (
     return FALSE;
   }
   Len    = StrLen (Name);
-  ExtLen = (UINTN)(1 + StrLenAscii (ExtLower));      /* 点 + 扩展名 */
+  // AsciiStrLen, not "StrLenAscii": the latter exists in neither MdePkg nor any
+  // Contract header (grep across EasyEfiPkg finds this one use and no
+  // declaration), so the module compiled only ever as an implicit function
+  // declaration -- clang turns that into a hard error (ISO C99), which is how
+  // it surfaced on the first real build, 2026-12-08. BaseLib.h is already
+  // included above; AsciiStrLen is the MdePkg name and returns UINTN.
+  ExtLen = (UINTN)(1 + AsciiStrLen (ExtLower));       /* 点 + 扩展名 */
   if (Len <= ExtLen) {
     return FALSE;
   }
