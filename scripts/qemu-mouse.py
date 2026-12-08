@@ -85,6 +85,12 @@ class Qmp:
         self.retries = max(1, int(retries))
         self.shape = "input"          # input-send-event 参数名：input | events
         self.abs_payload = "dxdy"     # abs 载荷：dxdy | axisvalue
+        # rel 载荷：dxdy | axisvalue。**QEMU 11.1.4 实测**（2026-12-08，
+        # x86_64 Arch 构建机）：`{"type":"rel","data":{"dx":..,"dy":..}}` 被 QAPI
+        # 访问器拒掉——"Parameter 'events[0].data.axis' is missing"，即 rel 与 abs
+        # 自 QEMU 10 起共用 axis/value 形态，rel 的 value 是**增量**。旧 dx/dy 形状
+        # 保留为首次探测，失败即永久改用 axisvalue，避免每条位移都吃一次错误往返。
+        self.rel_payload = "dxdy"
         self.has_abs = False
         self.version = "?"
         self.tables = None
@@ -244,7 +250,43 @@ class Qmp:
             self.send_events([other] if isinstance(other, dict) else other)
 
     def rel_by(self, dx, dy):
-        self.send_events([{"type": "rel", "data": {"dx": int(dx), "dy": int(dy)}}])
+        dx, dy = int(round(dx)), int(round(dy))
+        # **单条 boot-mouse 报告的 dx/dy 是 int8**（QEMU hw/usb/dev-mouse.c 的
+        # USBMousePacket 用 int8_t x/y；hid.c 的 rel 通道同样按字节上报）。
+        # 直接发 -4096 会被截成 (-4096 & 0xFF) = 0 → 指针纹丝不动，或更糟：截成
+        # 反方向的 ±128。2026-12-08 在 QEMU 11.1.4 + `-device usb-mouse` 实拍时
+        # 撞到的就是这个（home/movep 全部 0 脏区）。⇒ 一律按 ±127 分片累加。
+        for px, py in self._split_rel(dx, dy):
+            self._rel_one(px, py)
+
+    @staticmethod
+    def _split_rel(dx, dy):
+        step = 127
+        out_ev = []
+        while dx or dy:
+            px = max(-step, min(step, dx)) if dx else 0
+            py = max(-step, min(step, dy)) if dy else 0
+            out_ev.append((px, py))
+            dx -= px
+            dy -= py
+        return out_ev
+
+    def _rel_one(self, dx, dy):
+        if self.rel_payload == "dxdy":
+            try:
+                self.send_events([{"type": "rel", "data": {"dx": dx, "dy": dy}}])
+                return
+            except QmpError as e:
+                # QEMU >= 10：rel 走 axis/value（value = 增量）。切过去后不再回头。
+                self.rel_payload = "axisvalue"
+                out("GUI-EVIDENCE rel 载荷形状回退 dxdy -> axisvalue (%s)" % e)
+        evs = []
+        if dx:
+            evs.append({"type": "rel", "data": {"axis": "x", "value": dx}})
+        if dy:
+            evs.append({"type": "rel", "data": {"axis": "y", "value": dy}})
+        if evs:
+            self.send_events(evs)
 
     def btn(self, button, down):
         self.send_events([{"type": "btn", "data": {"button": button,

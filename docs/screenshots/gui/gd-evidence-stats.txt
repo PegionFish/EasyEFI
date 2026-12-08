@@ -1,0 +1,52 @@
+GUI-SMOKE arch=x64 scene=g1 image=/home/bob/gtest/gui-x64/gui-x64.img expect=/nonexistent
+GUI-SMOKE geometry x=0.30 row1=0.180 row2=0.235 row3=0.290 marker=FS2:
+GUI-SMOKE app=GuiMini app_efi=/home/bob/EasyEFI-x86/Build/EasyEfiPkg/RELEASE_CLANGDWARF/X64/EasyEfiPkg/Application/GuiMini/GuiMini/OUTPUT/GuiMini.efi injected_into_copy=1 shipped_image_has_gui=0
+GUI-EVIDENCE qmp=/home/bob/gtest/gui-x64/qmp.sock version=None.None send_event_shape=events abs_payload=dxdy abs_capable=0
+GUI-EVIDENCE query-input=unavailable: query-input -> CommandNotFound: The command query-input has not been found
+GUI-STATS label=gmbase file=/home/bob/gtest/gmact/shots/gm-base.ppm w=1280 h=800 colors=70 dominant=0.9819 domcolor=#15171a
+GUI-STATS label=gmf1 file=/home/bob/gtest/gmact/shots/gm-f1.ppm w=1280 h=800 colors=86 dominant=0.9750 domcolor=#15171a
+GUI-ASSERT id=gm-f1-dirty ok=1 kind=changed changed=1.162% limit=0.050% prev=gmbase cur=gmf1 dirtybox=0.010,0.181,0.306,0.965
+GUI-STATS label=gmret file=/home/bob/gtest/gmact/shots/gm-ret.ppm w=1280 h=800 colors=86 dominant=0.9751 domcolor=#15171a
+GUI-ASSERT id=gm-ret-dirty ok=1 kind=changed changed=0.358% limit=0.010% prev=gmf1 cur=gmret dirtybox=0.102,0.181,0.237,0.375
+GUI-SUMMARY shots=3 asserts=2 pass=2 fail=0
+BOOT-ASSERT name=bds_start ok=1 pattern=BdsDxe: starting Boot
+BOOT-ASSERT name=shell_banner ok=1 pattern=UEFI Interactive Shell
+BOOT-ASSERT name=p3_mapped ok=1 pattern=MARKER ok
+P3-LOG dir=.easyefi-logs file=easyefi-1.log bytes=1834
+LOG-ASSERT name=port_ready ok=1 line=[+0.000] LVGLP: port ready 1280x800 pump=timer
+LOG-ASSERT name=gop_mode ok=1 line=[+0.000] LVGL: gop ok 1280x800 render=DIRECT fmt=1 stride=5120 ppl=1280
+LOG-ASSERT name=launcher_start ok=0 pattern=LAUNCH.*Launcher start
+LOG-ASSERT name=exec_chain ok=0 pattern=EXEC.*step4 LoadImage
+LOG-ASSERT name=fm_started ok=0 pattern=FM.*FM start
+LOG-ASSERT name=pointer_hit ok=0 pattern=GUI: pointer (hit|miss)|LAUNCH.*GUI click
+LOG-ASSERT name=pointer_backend ok=1 line=[+0.000] LVGLI: mouse: AbsolutePointer (fallback-handle0) max=65536x65536
+GUI-SMOKE mouse_rc=0 shots=0
+GUI-SMOKE arch=aa64 scene=gd image=/home/bob/gtest/gui-aa64/gui-aa64.img expect=/nonexistent
+GUI-SMOKE geometry x=0.30 row1=0.105 row2=0.235 row3=0.290 marker=FS2:
+GUI-SMOKE app=GuiDemo app_efi=/home/bob/EasyEFI-x86/Build/EasyEfiPkg/RELEASE_GCC/AARCH64/EasyEfiPkg/Application/GuiDemo/GuiDemo/OUTPUT/GuiDemo.efi injected_into_copy=1 shipped_image_has_gui=0
+GUI-EVIDENCE qmp=/home/bob/gtest/gui-aa64/qmp.sock version=None.None send_event_shape=events abs_payload=dxdy abs_capable=0
+GUI-EVIDENCE query-input=unavailable: query-input -> CommandNotFound: The command query-input has not been found
+GUI-STATS label=menu1 file=/home/bob/gtest/gui-aa64/shots/gd-menu1.ppm w=1024 h=768 colors=120 dominant=0.9217 domcolor=#15171a
+GUI-ASSERT id=g1-menu-nonuniform ok=1 kind=nonuniform dominant=0.9217 limit=0.9800 colors=120
+GUI-ASSERT id=g1-title-cjk ok=1 kind=ink ink=3.75% limit=1.00% rect=10,7,614,69 bg=#15171a colors=31
+GUI-STATS label=menu2 file=/home/bob/gtest/gui-aa64/shots/gd-menu2.ppm w=1024 h=768 colors=120 dominant=0.9217 domcolor=#15171a
+GUI-ASSERT id=gd-down-dirty ok=0 kind=changed changed=0.000% limit=0.020% prev=menu1 cur=menu2 dirtybox=-
+GUI-STATS label=afterkey file=/home/bob/gtest/gui-aa64/shots/gd-after-key.ppm w=1024 h=768 colors=76 dominant=0.9268 domcolor=#15171a
+GUI-ASSERT id=gd-key-page ok=1 kind=changed changed=1.038% limit=0.500% prev=menu2 cur=afterkey dirtybox=0.034,0.010,0.509,0.966
+GUI-EVIDENCE rel 载荷形状回退 dxdy -> axisvalue (input-send-event -> GenericError: Parameter 'events[0].data.axis' is missing)
+GUI-STATS label=hover2 file=/home/bob/gtest/gui-aa64/shots/gd-hover2.ppm w=1024 h=768 colors=76 dominant=0.9268 domcolor=#15171a
+GUI-ASSERT id=g1-hover-dirty ok=0 kind=changed changed=0.000% limit=0.010% prev=afterkey cur=hover2 dirtybox=-
+GUI-STATS label=after2 file=/home/bob/gtest/gui-aa64/shots/gd-after-click.ppm w=1024 h=768 colors=76 dominant=0.9268 domcolor=#15171a
+GUI-ASSERT id=g1-click-action ok=0 kind=changed changed=0.000% limit=0.500% prev=hover2 cur=after2 dirtybox=-
+GUI-SUMMARY shots=5 asserts=6 pass=3 fail=3 ids_failed=gd-down-dirty,g1-hover-dirty,g1-click-action
+BOOT-ASSERT name=bds_start ok=1 pattern=BdsDxe: starting Boot
+BOOT-ASSERT name=shell_banner ok=1 pattern=UEFI Interactive Shell
+BOOT-ASSERT name=p3_mapped ok=1 pattern=MARKER ok
+P3-LOG dir=.easyefi-logs file=easyefi-1.log bytes=1821
+LOG-ASSERT name=port_ready ok=1 line=[+0.000] LVGLP: port ready 1024x768 pump=timer
+LOG-ASSERT name=gop_mode ok=1 line=[+0.000] LVGL: gop ok 1024x768 render=DIRECT fmt=1 stride=4096 ppl=1024
+LOG-ASSERT name=launcher_start ok=1 line=[+0.000] LAUNCH: Launcher start (GuiDemo GUI, bootdp=yes, arch=aa64)
+LOG-ASSERT name=exec_chain ok=0 pattern=EXEC.*step4 LoadImage
+LOG-ASSERT name=fm_started ok=0 pattern=FM.*FM start
+LOG-ASSERT name=pointer_hit ok=1 line=[+0.000] LVGLI: pointer: 1 handle(s) found, picking by device-path presence
+GUI-SMOKE mouse_rc=1 shots=5

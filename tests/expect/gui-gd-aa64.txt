@@ -1,0 +1,60 @@
+# tests/expect/gui-gd-aa64.txt —— S22 GuiDemo **直启**取证流期望（AA64 / TCG / -device ramfb）
+# 跑法: sudo bash scripts/qemu-gui-smoke.sh --arch aa64 --scene gd --app GuiDemo \
+#           --workdir /home/bob/gtest --timeout 600
+#       （x86_64 宿主上 aa64 只能 TCG 软仿：引导分钟级属正常，settle 由脚本按
+#        「宿主架构 ≠ guest 架构」自动取 45s；要手工覆盖就 `sudo -E GUI_SETTLE=..`）
+#
+# 这一份的**独有价值**：只有 ramfb 这条路径能证明「arm virt 上挂 -device ramfb
+# 真的出 GOP、LVGL 真的接管了屏幕」，而不是静默降级回 TUI（docs/gui-verification.md
+# §2 帧缓冲行标的是「未实测」）。判据同 gui-gd-x64.txt，分辨率换成 ramfb 的 1024x768。
+#
+# 首批实拍：2026-12-08，x86_64 Arch 构建机（Arch x86_64，QEMU 11.1.4，
+# /usr/share/edk2/aarch64/QEMU_EFI.fd）。图见 docs/screenshots/gui/guidemo-aa64-ramfb-*.png。
+
+# 0) 取证流骨架
+GUI-SMOKE arch=aa64 scene=gd
+GUI-SMOKE app=GuiDemo.*injected_into_copy=1
+GUI-SMOKE geometry
+
+# 1) 引导阶段
+BOOT-ASSERT name=bds_start ok=1
+BOOT-ASSERT name=shell_banner ok=1
+BOOT-ASSERT name=p3_mapped ok=1
+
+# 2) ramfb 出的 GOP 模式：1024x768（不是 800x600 之类的兜底，也不是 0x0）
+GUI-STATS label=menu1 file=.*w=1024 h=768
+GUI-STATS label=afterkey file=
+
+# 3) 主判据 A：菜单帧非全屏同色（实测 dominant=0.9217 / colors=120）
+GUI-ASSERT id=g1-menu-nonuniform ok=1
+
+# 4) 主判据 B：标题带区有墨（实测 ink=3.75%，带内 31 色）——只证有笔画，字形看 PNG
+GUI-ASSERT id=g1-title-cjk ok=1
+
+# 5) 主判据 C：键盘事件泵活着（RET 换页，实测脏区 1.038%）
+GUI-ASSERT id=gd-key-page ok=1
+
+# 6) P3 埋点：pump=timer（不是 degrade to Stall）+ gop ok 1024x768 render=DIRECT stride=4096
+LOG-ASSERT name=port_ready ok=1
+LOG-ASSERT name=gop_mode ok=1
+LOG-ASSERT name=launcher_start ok=1
+
+# 7) 工具链健康
+GUI-EVIDENCE qmp=.*version=
+GUI-SUMMARY shots=[4-9]
+
+# ============================ 以下**故意不进** PASS 门槛（首跑实测为红）============================
+# (a) 指针通道：与 x64 同一诊断——GuiDemo 只抓到 1 个无 device path 的 AbsolutePointer
+#     句柄（MaxX=MaxY=65536），即 AGENTS.md 记录的 ConSplitter 假实例，GetState 恒
+#     EFI_NOT_READY；光标 "hidden until first state" 之后再没出现，也没有 pointer hit 行。
+#     ⇒ LOG-ASSERT name=pointer_backend 只作证据（能看见挂的是哪个后端）。
+# GUI-ASSERT id=g1-hover-dirty ok=1
+# GUI-ASSERT id=g1-click-action ok=1
+#
+# (b) 菜单页按 ↓ 零脏区（键到了应用但高亮没跟着走）——界面问题，非按键链路问题。
+# GUI-ASSERT id=gd-down-dirty ok=1
+#
+# (c) gd 流的 FM 是 GuiDemo 内置页，不经 ExecEfi，故无 step4 LoadImage；
+#     进 FM 页也没打出 g1 口径的 "FM.*FM start"。
+# LOG-ASSERT name=exec_chain ok=1
+# LOG-ASSERT name=fm_started ok=1

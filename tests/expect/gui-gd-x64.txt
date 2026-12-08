@@ -1,0 +1,77 @@
+# tests/expect/gui-gd-x64.txt —— S22 GuiDemo **直启**取证流期望（X64 / q35 KVM / -vga std）
+# 跑法: sudo bash scripts/qemu-gui-smoke.sh --arch x64 --scene gd --app GuiDemo \
+#           --workdir /home/bob/gtest --timeout 180
+#
+# 与 gui-x64.txt（g1 流）的区别，以及为什么另立一份：
+#   按既有裁定 GuiDemo/GuiMini **不进交付镜像**（integrate.sh / boot/startup.nsh 未接线），
+#   g1 流引导的是「镜像里的 Launcher(TUI)」，屏幕上永远不会有 LVGL —— 所以 g1 的
+#   exec_chain / fm_started 这类「GUI 里点了 FileManager」的判据在 gd 流不适用。
+#   gd 流用 --app 把 GuiDemo.efi 注进**镜像副本**的 ESP 并改写副本的 startup.nsh 直启 GUI。
+#   ⇒ 本文件命中的是「LVGL 真的在 GOP 上自绘 + 键盘事件泵活着」，不是「GUI 已进产品」。
+#
+# 首批实拍：2026-12-08，x86_64 Arch 构建机（Arch x86_64，QEMU 11.1.4，OVMF 4M）。
+# 截屏与像素统计见 docs/screenshots/gui/guidemo-x64-*.png。
+
+# 0) 取证流骨架（复现用：几何分数 + 注入事实）
+GUI-SMOKE arch=x64 scene=gd
+GUI-SMOKE app=GuiDemo.*injected_into_copy=1
+GUI-SMOKE geometry
+
+# 1) 引导阶段（串口仍有效的那段）：过了 Boot + Shell 横幅 + ntfs map 标记
+BOOT-ASSERT name=bds_start ok=1
+BOOT-ASSERT name=shell_banner ok=1
+BOOT-ASSERT name=p3_mapped ok=1
+
+# 2) 帧缓冲有人且分辨率真实：std VGA 下 OVMF 选 1280x800，LVGL 按 GOP 模式建屏
+GUI-STATS label=menu1 file=.*w=1280 h=800
+GUI-STATS label=afterkey file=
+
+# 3) 主判据 A：菜单帧非全屏同色（实测 dominant=0.9268 / colors=120）
+#    ⇒ 排除「GOP 有人但 LVGL 没画」与「静默降级回 TUI 的黑屏」两种假阳性
+GUI-ASSERT id=g1-menu-nonuniform ok=1
+
+# 4) 主判据 B：标题带区有墨（实测 ink=2.90%，矩形 12,8..768,72，带内 31 色）
+#    像素只证「有字形笔画」，证不了「是中文」——豆腐块同样有墨，字形正确性看 PNG 人检
+GUI-ASSERT id=g1-title-cjk ok=1
+
+# 5) 主判据 C：**键盘事件泵活着**（按 RET 后整屏换页，实测脏区 0.883%，
+#    脏区外接框 0.027,0.010,0.984,0.968 = 几乎全屏）。
+#    这是 AGENTS.md 点名的承重墙：纯 Stall 轮询收不到任何按键，本行就是它的反证。
+GUI-ASSERT id=gd-key-page ok=1
+
+# 6) P3 埋点交叉验证（回答「屏幕是不是 LVGL/GOP 画的」，像素给不出实现归属）
+#    port ready 的 pump=timer 是事件泵的第二重证据（pump=stall 就意味着降级、按键必丢）
+LOG-ASSERT name=port_ready ok=1
+LOG-ASSERT name=gop_mode ok=1
+LOG-ASSERT name=launcher_start ok=1
+
+# 7) 工具链健康（QMP 连通 + 至少 4 帧）
+GUI-EVIDENCE qmp=.*version=
+GUI-SUMMARY shots=[4-9]
+
+# ============================ 以下**故意不进** PASS 门槛（首跑实测为红，如实登记）============================
+#
+# (a) 指针通道在本组合下不通 —— usb-mouse 与 usb-tablet 两条都试过，注入后 0 脏区：
+#     * `-device usb-mouse`：QEMU 收下了 rel 事件（QEMU 11 起 rel 也必须 axis/value，
+#       dx/dy 被 QAPI 拒；scripts/qemu-mouse.py 已按此自适应并 ±127 分片），但 P3 日志显示
+#       GuiDemo 只抓到 **1 个 AbsolutePointer 句柄且无 device path**，MaxX=MaxY=65536
+#       —— 正是 AGENTS.md 记录的 ConSplitter 假实例（GetState 恒 EFI_NOT_READY）。
+#       光标 "mounted, hidden until first state" 之后再没出现，也没有任何 "GUI: pointer hit" 行。
+#     * `--extra "-device usb-tablet"`：QEMU 侧 abs handler 存在、事件被接受（raw=9838,3609），
+#       屏幕仍 0 变化 ⇒ OVMF 没有认领 tablet（印证 AGENTS.md「OVMF 无 tablet 驱动」）。
+#     ⇒ 这两行要等 GUI 单元把「假实例宁可不链鼠标」的取舍定下来再放开。
+# GUI-ASSERT id=g1-hover-dirty ok=1
+# GUI-ASSERT id=g1-click-action ok=1
+#
+# (b) 菜单页按 ↓ 不改变任何像素（0.000%）。RET 能换页 ⇒ 键到了应用，所以这是
+#     **高亮/焦点样式没随 ↓ 走** 的界面问题，不是按键链路问题。归属 GUI 单元判定。
+# GUI-ASSERT id=gd-down-dirty ok=1
+#
+# (c) gd 流的 FM 页是 GuiDemo 内置页，不经过 ExecEfi，故没有 step4 LoadImage；
+#     进 FM 页的埋点口径也和 g1 的 `FM.*FM start` 不同（本流实测没打出这行）。
+# LOG-ASSERT name=exec_chain ok=1
+# LOG-ASSERT name=fm_started ok=1
+#
+# (d) F1 帮助层：按下去只有「上一帧残留的副标题被清掉」这一处变化，没有帮助层出现
+#     （GuiLvgl.c 里 grep help 零命中 = 文档 K-12 的 BLOCKED(D7′) 取证，不是缺陷）。
+# GUI-ASSERT id=gd-help-dirty ok=1

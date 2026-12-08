@@ -7,13 +7,24 @@
 #          合并证据转录 → 按 --expect 的 grep -E 模式判 PASS/FAIL。
 #
 # 用法: sudo bash scripts/qemu-gui-smoke.sh --arch aa64|x64 [--image IMG]
-#          [--workdir DIR] [--timeout SEC] [--scene g0|g1] [--actions FILE]
-#          [--expect FILE] [--keep]
+#          [--workdir DIR] [--timeout SEC] [--scene g0|g1|gd] [--actions FILE]
+#          [--expect FILE] [--app GuiDemo] [--keep]
+#          （EASYEFI_SKIP_COPY=1 可跳过镜像副本这一步）
+#
+# --app GuiDemo（S22 取证新增，2026-12-08）：
+#   按既有裁定 GuiDemo/GuiMini **不进交付镜像**（integrate.sh/boot/startup.nsh 未接线），
+#   所以直接引导镜像只会看到 TUI Launcher，永远拍不到 LVGL 帧。本选项在**镜像副本**的
+#   ESP（x64=P1 / aa64=P2）里放 EFI/<App>/<App>.efi 并改写 startup.nsh（根目录 +
+#   EFI/BOOT 两份）为「load ntfs.efi → map -r → <App>.efi」，让 Shell 直接拉起 GUI。
+#   交付镜像本体与仓库里的 boot/startup.nsh 都不动；GUI_MARKER=FS2: 依旧成立（保留了
+#   map -r），P3 日志通道也不受影响（ntfs.efi 仍加载）。
 #
 # 前置（AGENTS.md 记录的服务器事实）:
-#   * Fedora aarch64 构建机（内网地址见本地 AGENTS.md，不入库），qemu-system-{aarch64,x86_64} + edk2 固件 +
-#     python3 + ntfs-3g + losetup；AA64 走 KVM（秒级），X64 走 TCG（约 2 分钟）。
-#   * workdir **必须在 /home 下**（/tmp 被 AppImage 挂载占满）→ 默认 /home/bob/etest。
+#   * 一台能跑 qemu-system-{aarch64,x86_64} + edk2 固件 + python3 + ntfs-3g + losetup
+#     的 Linux 构建机。加速器由 scripts/qemu-run.sh 按「uname -m 双条件」自选：
+#     aarch64 宿主上 AA64 走 KVM（秒级）、x86_64 宿主上 AA64 只能 TCG（分钟级）、
+#     x86_64 宿主上 X64 走 KVM（2026-12-08 在 x86_64 Arch 构建机 Arch x86_64 实测）。
+#   * workdir 建议 /home 下（历史坑：某些 Fedora 机器 /tmp 被 AppImage 挂载占满）。
 #   * QEMU 对镜像有**独占写锁**：先 killtest.sh 清残留，且**绝不**直接跑模板镜像
 #     （污染日志 + 并发秒死）——本脚本一律先 cp 副本（qemu-itest.py 同款做法）。
 #   * P3 是 NTFS，挂载/losetup 需 root；脚本假定整体以 sudo 运行（不逐个命令加 sudo）。
@@ -36,8 +47,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARCH=""; IMG=""; WORKDIR="${EASYEFI_TEST_WORKDIR:-/home/bob/etest}"; TIMEOUT=300
-SCENE=g1; ACTIONS=""; EXPECT=""; KEEP=0
-# 菜单条目几何（分数，待服务器按 LVGL 实际布局校准）
+SCENE=g1; ACTIONS=""; EXPECT=""; KEEP=0; APP=""; APPEFI=""; DOCOPY=1
+# 菜单条目几何（分数）。外部给了环境变量就照用；没给才用下面的默认值——
+# scene gd 会按实拍帧改写默认，所以先记住「是不是外部指定的」。
+GUI_ITEM_X_IN="${GUI_ITEM_X:-}"; GUI_ROW0_Y_IN="${GUI_ROW0_Y:-}"; GUI_ROW_H_IN="${GUI_ROW_H:-}"
 GUI_ITEM_X="${GUI_ITEM_X:-0.30}"
 GUI_ROW0_Y="${GUI_ROW0_Y:-0.18}"
 GUI_ROW_H="${GUI_ROW_H:-0.055}"
@@ -49,12 +62,28 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --workdir) WORKDIR="$2"; shift 2;; --timeout) TIMEOUT="$2"; shift 2;;
   --scene) SCENE="$2"; shift 2;; --actions) ACTIONS="$2"; shift 2;;
   --expect) EXPECT="$2"; shift 2;; --keep) KEEP=1; shift;;
-  -h|--help) sed -n '1,40p' "$0"; exit 0;;
+  --app) APP="$2"; shift 2;; --app-efi) APPEFI="$2"; shift 2;;
+  -h|--help) sed -n '1,45p' "$0"; exit 0;;
   *) echo "unknown arg: $1" >&2; exit 2;; esac; done
 [[ "$ARCH" == aa64 || "$ARCH" == x64 ]] || { echo "need --arch aa64|x64" >&2; exit 2; }
 [[ -n "$IMG" ]] || IMG="$ROOT/easyefi-integrated.img"
 [[ -f "$IMG" ]] || { echo "镜像不存在: $IMG" >&2; exit 2; }
 [[ -z "$ACTIONS" || -f "$ACTIONS" ]] || { echo "动作脚本不存在: $ACTIONS" >&2; exit 2; }
+# --app（GuiDemo/GuiMini 取证流）：给了名字没给路径就按 integrate.sh 的 tcdir() 映射
+# 去 Build 树里找产物——X64=RELEASE_CLANGDWARF、AARCH64=RELEASE_GCC。
+if [[ -n "$APP" && -z "$APPEFI" ]]; then
+  if [[ "$ARCH" == x64 ]]; then TC=RELEASE_CLANGDWARF; BA=X64; else TC=RELEASE_GCC; BA=AARCH64; fi
+  APPEFI="$ROOT/Build/EasyEfiPkg/$TC/$BA/EasyEfiPkg/Application/$APP/$APP/OUTPUT/$APP.efi"
+  [[ -f "$APPEFI" ]] || APPEFI=$(find "$ROOT/Build" -type f -name "$APP.efi" -path "*/$BA/*OUTPUT/*" 2>/dev/null | head -1)
+fi
+if [[ -n "$APP" && ! -f "$APPEFI" ]]; then
+  echo "--app $APP 找不到 $ARCH 产物（试过的路径：$APPEFI）——先用 build-one.sh 编出来" >&2; exit 2
+fi
+# scene gd 是「GuiDemo 直启」取证流，判据与 g1（镜像内 Launcher+GUI）不同：
+# 只有存在同名期望文件时才切换，没有就退回 g1 的文件（不会静默换判据）。
+if [[ -z "$EXPECT" && "$SCENE" == gd && -f "$ROOT/tests/expect/gui-gd-$ARCH.txt" ]]; then
+  EXPECT="$ROOT/tests/expect/gui-gd-$ARCH.txt"
+fi
 [[ -n "$EXPECT" ]] || EXPECT="$ROOT/tests/expect/gui-$ARCH.txt"
 EUID_OK=$(id -u); [[ "$EUID_OK" == 0 ]] || echo "WARN: 未以 root 运行（losetup/mount 会失败）——按 AGENTS.md 用 sudo 跑" >&2
 for need in "qemu-system-$([[ $ARCH == x64 ]] && echo x86_64 || echo aarch64)" python3 losetup; do
@@ -64,7 +93,10 @@ command -v ntfs-3g >/dev/null 2>&1 || command -v mount.ntfs-3g >/dev/null 2>&1 |
   echo "WARN: 无 ntfs-3g，P3 日志交叉验证会被跳过（见 scripts/build-ntfs3g.sh）" >&2
 
 WORK="$WORKDIR/gui-$ARCH"
-[[ "$WORKDIR" == /* && ${#WORKDIR} -ge 4 && "$ARCH" == ???? ]] || {
+# rm -rf 前的护栏：workdir 必须是**绝对路径且至少两级**（拒绝 / 与 /home 这种
+# 一截就烧穿父目录的取值）。旧判据写的是 "$ARCH" == ????，那是「正好 4 个字符」，
+# 于是 --arch x64（3 个字符）永远 FATAL——只有 aa64 能跑（2026-12-08 实测撞到）。
+[[ "$WORKDIR" == /* && "$WORKDIR" != "/" && "$(dirname "$WORKDIR")" != "/" ]] || {
   echo "FATAL: workdir 看着不对（$WORKDIR），拒绝 rm -rf" >&2; exit 2; }
 rm -rf "$WORK"; mkdir -p "$WORK/shots"
 IMGCPY="$WORK/gui-$ARCH.img"
@@ -75,11 +107,56 @@ ACT="$WORK/$SCENE.actions.txt"
 [[ "$WORK" == /home/* || "$WORK" == /Users/* ]] || \
   echo "WARN: workdir 不在 /home 下（AGENTS.md 记录 /tmp 会被 AppImage 挂载占满）" >&2
 
+# ---------- ESP 挂载 + GUI 应用注入（--app；交付镜像按裁定不含 GuiDemo） ----------
+esp_part() { [[ "$ARCH" == x64 ]] && echo 1 || echo 2; }   # P1=x64 ESP，P2=aa64 ESP
+esp_mount() {
+  local loop node i=0
+  umount "$WORK/esp" 2>/dev/null || true
+  losetup -j "$IMGCPY" 2>/dev/null | cut -d: -f1 | xargs -r -n1 losetup -d 2>/dev/null
+  loop=$(losetup -f --show -P "$IMGCPY") || { echo "losetup 失败（ESP 注入）" >&2; return 1; }
+  node="${loop}p$(esp_part)"
+  while [[ ! -b "$node" && $i -lt 20 ]]; do partprobe "$loop" 2>/dev/null; sleep 0.3; i=$((i+1)); done
+  [[ -b "$node" ]] || { echo "ESP 分区节点未出现: $node" >&2; losetup -d "$loop" 2>/dev/null; return 1; }
+  mkdir -p "$WORK/esp"
+  mount -t vfat "$node" "$WORK/esp" >/dev/null 2>&1 || {
+    echo "挂载 ESP 失败（vfat?）: $node" >&2; losetup -d "$loop" 2>/dev/null; return 1; }
+  ESPLOOP="$loop"; return 0
+}
+esp_umount() {
+  sync; umount "$WORK/esp" 2>/dev/null || true
+  [[ -n "${ESPLOOP:-}" ]] && losetup -d "$ESPLOOP" 2>/dev/null
+  ESPLOOP=""
+}
+
 echo "== EasyEFI GUI 冒烟 arch=$ARCH scene=$SCENE work=$WORK =="
 # ---------- QEMU 独占写锁：先清残留（pkill -f 会自匹配 ssh 命令行 → 用 killtest.sh）
 bash "$ROOT/scripts/killtest.sh" >/dev/null 2>&1 || true
 [[ "${EASYEFI_SKIP_COPY:-0}" == 1 ]] || cp "$IMG" "$IMGCPY"
 [[ -f "$IMGCPY" ]] || { echo "镜像副本失败: $IMGCPY（磁盘/权限？）" >&2; exit 2; }
+
+# ---------- --app：把 GUI 应用注进**副本**的 ESP（交付镜像按裁定不含 GuiDemo） ----------
+if [[ -n "$APP" ]]; then
+  esp_mount || { echo "FAIL: --app 注入需要能挂载镜像副本的 ESP（vfat/losetup -P?）" >&2; exit 1; }
+  mkdir -p "$WORK/esp/EFI/$APP"
+  if ! cp "$APPEFI" "$WORK/esp/EFI/$APP/$APP.efi"; then
+    echo "FAIL: 拷 $APPEFI 到 ESP 失败（容量/权限？）" >&2; esp_umount; exit 1
+  fi
+  # 占位符而不是直接 heredoc 展开：`\EFI\$APP` 里的 `\$` 在 heredoc 里会被当转义，
+  # 写出的就是字面 $APP —— 用 sed 替换最稳。
+  cat > "$WORK/startup-$APP.nsh" <<'NSH'
+echo -off
+# S22 GUI 取证流（qemu-gui-smoke.sh --app 生成，**不是**交付流）：
+# 保留 ntfs.efi + map -r——GUI_MARKER(FS2:) 和 P3 日志通道都依赖这两步。
+load %homefilesystem%\EFI\Drivers\ntfs.efi
+map -r
+%homefilesystem%\EFI\__APP__\__APP__.efi
+NSH
+  sed -i "s/__APP__/$APP/g" "$WORK/startup-$APP.nsh"
+  cp "$WORK/startup-$APP.nsh" "$WORK/esp/startup.nsh"
+  cp "$WORK/startup-$APP.nsh" "$WORK/esp/EFI/BOOT/startup.nsh"
+  esp_umount
+  echo "SEEDED app=$APP efi=$APPEFI + startup.nsh（根目录与 EFI/BOOT 两份）"
+fi
 
 # ---------- P3 挂载工具（同 qemu-itest.py mount_p3 语义） ----------
 p3_mount() {   # $1=ro|rw
@@ -136,6 +213,39 @@ shot:SHOTS/g0-boot.ppm|boot
 assert:nonuniform:g0,0.98
 quit
 EOF
+elif [[ "$SCENE" == gd ]]; then
+  # gd：GuiDemo 直启取证流（2026-12-08 首批实拍）。几何分数按 1280x800 实拍帧校准：
+  # 行 1 高亮条中心 y≈84px=0.105，行距 57px=0.071——不是 g1 里那两个「待实测校准」的猜测值。
+  # 注意要用 `:-` 之外的直接赋值：顶层已经填过默认值，`:-` 在这里永远不会生效。
+  [[ -n "$GUI_ITEM_X_IN" ]] || GUI_ITEM_X=0.30
+  [[ -n "$GUI_ROW0_Y_IN" ]] || GUI_ROW0_Y=0.105
+  [[ -n "$GUI_ROW_H_IN"   ]] || GUI_ROW_H=0.071
+  R1=$(row_y 1)
+  cat > "$ACT" <<EOF
+# gd：首帧 → 键盘换页（证事件泵活着）→ 指针移动+点击（证指针通道、光标上屏）
+wait:500
+shot:SHOTS/gd-menu1.ppm|menu1
+assert:nonuniform:g1-menu-nonuniform,0.98
+assert:ink:g1-title-cjk,0.01,0.01,0.60,0.09,1.0,8
+key:down
+wait:400
+shot:SHOTS/gd-menu2.ppm|menu2
+assert:changed:gd-down-dirty,0.02
+key:ret
+wait:2000
+shot:SHOTS/gd-after-key.ppm|afterkey
+assert:changed:gd-key-page,0.5
+home
+movep:$GUI_ITEM_X,$R1
+wait:500
+shot:SHOTS/gd-hover2.ppm|hover2
+assert:changed:g1-hover-dirty,0.01
+click:left,150
+wait:2500
+shot:SHOTS/gd-after-click.ppm|after2
+assert:changed:g1-click-action,0.5
+quit
+EOF
 else
   cat > "$ACT" <<EOF
 # g1：启动进 GUI 菜单 → 截屏 → 鼠标点第 2 项 → 再截屏 →（脚本外）读 P3 日志
@@ -162,6 +272,9 @@ echo "-- actions ($ACT) --"; cat "$ACT"
 {
   echo "GUI-SMOKE arch=$ARCH scene=$SCENE image=$IMGCPY expect=$EXPECT"
   echo "GUI-SMOKE geometry x=$GUI_ITEM_X row1=$R1 row2=$R2 row3=$R3 marker=$GUI_MARKER"
+  # --app：GUI 应用不在交付镜像里（裁定），实拍靠往副本 ESP 注入直启。把这条写进证据，
+  # 免得日后有人拿 evidence 日志误读成「交付镜像自带 GUI」。
+  [[ -n "$APP" ]] && echo "GUI-SMOKE app=$APP app_efi=$APPEFI injected_into_copy=1 shipped_image_has_gui=0"
 } >> "$EV"
 
 # ---------- 起 QEMU（qemu-run.sh 负责固件/加速器/设备组合，QMP 路径固定便于旁路注入） ----------
@@ -194,7 +307,16 @@ if [[ $hit -ne 1 ]]; then
   kill "$RUNPID" 2>/dev/null; bash "$ROOT/scripts/killtest.sh" >/dev/null 2>&1 || true
   echo "EVIDENCE $EV"; exit 1
 fi
-SETTLE="${GUI_SETTLE:-$([[ $ARCH == x64 ]] && echo 25 || echo 8)}"   # X64 TCG 慢：等 LVGL 首帧
+# settle：LVGL 首帧要等的时间。**按是否跨架构软仿决定**，不按宿主架构猜——
+# 旧写法 x64=25/aa64=8 是为「aarch64 宿主 + KVM 跑 aa64」调的，到了 x86_64 宿主上
+# aa64 只能 TCG（分钟级），8s 根本不够；反过来 x64 在 /dev/kvm 上其实几秒就好。
+# 注意：GUI_SETTLE 要能穿过 sudo，得用 `sudo -E` 或 `sudo env GUI_SETTLE=..`。
+if [[ "$(uname -m)" != "$([[ $ARCH == x64 ]] && echo x86_64 || echo aarch64)" ]]; then
+  EMULATED=1
+else
+  EMULATED=0
+fi
+SETTLE="${GUI_SETTLE:-$([[ $EMULATED -eq 1 ]] && echo 45 || echo 12)}"
 echo "MARKER ok ('$GUI_MARKER'); settle ${SETTLE}s (LVGL 初始化/首帧)" | tee -a "$EV"
 sleep "$SETTLE"
 
@@ -244,7 +366,8 @@ gop_mode	LVGL.*gop ok
 launcher_start	LAUNCH.*Launcher start
 exec_chain	EXEC.*step4 LoadImage
 fm_started	FM.*FM start
-pointer_hit	(LVGLI|GUI).*pointer|pointer.*hit|LAUNCH.*GUI click'
+pointer_hit	GUI: pointer (hit|miss)|LAUNCH.*GUI click
+pointer_backend	LVGLI: mouse: (AbsolutePointer|SimplePointer|no pointer)'
     while IFS=$'\t' read -r name pat; do
       [[ -z "${name:-}" ]] && continue
       if grep -Eq "$pat" "$WORK/p3-log.txt"; then
